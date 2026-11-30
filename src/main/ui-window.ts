@@ -54,6 +54,8 @@ export class UiWindow {
     })
     this.view.setBackgroundColor('#00000000')
     this.win.contentView.addChildView(this.view)
+    // As in the teleprompter: toggling content protection can leave it reported as covered.
+    this.view.webContents.setBackgroundThrottling(false)
 
     const sync = () => this.sync()
     parent

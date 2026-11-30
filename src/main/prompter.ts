@@ -197,6 +197,9 @@ export class Prompter {
     this.notes.setBackgroundColor('#00000000')
     this.win.contentView.addChildView(this.notes)
     const wc = this.notes.webContents
+    // Turning content protection off and on again can leave macOS reporting this window as
+    // covered, which pauses its animations and stops Next's smooth scroll partway.
+    wc.setBackgroundThrottling(false)
     lockDown(wc, false)
     wc.on('did-finish-load', () => {
       // A new page starts with no Edit button showing.
