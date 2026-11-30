@@ -154,6 +154,12 @@ export class Box {
     if (!up) console.log('  launch output:', r.out, '\n  crash log:', fs.existsSync(`${this.ud}/e2e-crash.log`) ? fs.readFileSync(`${this.ud}/e2e-crash.log`, 'utf8') : 'none')
     return r
   }
+  /** `stage --quit-running`, then waits for the app itself to exit. Its lock goes before it does. */
+  async quitRunning(o) {
+    const pid = this.pid()
+    await this.run(['--quit-running'], o)
+    return until(() => !this.pid() && !(pid && alive(pid)), 15000)
+  }
   ready(v) { return until(() => { const r = this.json('running.json'); return r?.ready && alive(r.pid) && (!v || r.version === v) ? r : null }, 40000) }
   targets() { return fetch(`http://127.0.0.1:${this.port}/json/list`).then((r) => r.json()) }
   async cdp(match, calls) {

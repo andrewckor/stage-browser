@@ -365,7 +365,7 @@ S.handoff = async (b = new Box('two installs: an older launcher opens the newer 
   await b.open([P(1)], { root: newer })
   const saved = b.json('newest.json')
   check('the newer copy records itself', saved?.version === '0.5.0' && saved.root === fs.realpathSync(newer), saved)
-  await b.run(['--quit-running'], { root: newer }); await until(() => !b.pid(), 15000)
+  await b.quitRunning({ root: newer })
   let r = await b.run([P(2), '--pin'])
   check('older launcher opens the newer copy', !!(await b.ready('0.5.0')), r)
   check('and says so', /opening Stage 0\.5\.0, the newest one installed/.test(r.out), r.out); console.log('      notice:', r.out.trim())
