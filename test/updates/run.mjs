@@ -546,6 +546,11 @@ await prepare()
 // Each scenario runs in a process of its own with its own registry, proxy and ports, E2E_JOBS at a
 // time. Its output is printed in one piece when it ends.
 const queue = Object.keys(S).filter((k) => !pick.length || pick.includes(k)).map((k, i) => ({ k, i }))
+// Run last, with nothing beside them: restart warnings give each tab 1.5 s to be looked at, and a
+// busy machine can run past that, so the warning would be skipped.
+const ALONE = new Set(['global'])
+const last = queue.filter(({ k }) => ALONE.has(k))
+queue.splice(0, queue.length, ...queue.filter(({ k }) => !ALONE.has(k)))
 const jobs = Math.min(queue.length, Math.max(1, Math.floor(Number(process.env.E2E_JOBS)) || 1))
 const scenario = ({ k, i }) => new Promise((resolve) => {
   const out = `${E}/results-${k}.json`
@@ -563,6 +568,7 @@ const scenario = ({ k, i }) => new Promise((resolve) => {
   })
 })
 await Promise.all(Array.from({ length: jobs }, async () => { for (let next; (next = queue.shift()); ) await scenario(next) }))
+for (const next of last) await scenario(next)
 await sweep()
 const bad = results.filter((r) => !r.ok)
 console.log(`\nE2E ${results.length - bad.length}/${results.length}`)
