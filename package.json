@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit && tsc -p scripts",
     "prepare": "npm run build",
     "start": "npm run build && electron .",
-    "selftest": "npm run build && STAGE_SELFTEST=1 electron .",
+    "selftest": "npm run build && STAGE_SELFTEST=1 electron . --use-fake-device-for-media-stream",
     "ui:preview": "npm run build && node scripts/ui-preview.mts",
     "test:updates": "npm run build && node test/updates/run.mjs",
     "cli:install": "sh scripts/install-cli.sh",

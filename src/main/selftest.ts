@@ -1596,6 +1596,8 @@ export async function run(ctx: Ctx): Promise<void> {
         return { pass, detail: `${first} ${again} ${JSON.stringify(asked)}` }
       })
 
+      // `npm run selftest` gives Chromium a fake camera and microphone, so this asks on a Mac with
+      // neither, such as a CI runner. Without devices getUserMedia fails before anything is asked.
       await check('site permissions: camera and microphone share one prompt, and each answer is kept', async () => {
         reply = 1
         const n = prompts.length
