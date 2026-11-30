@@ -6,8 +6,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { buildFixtures, runtimeRevision } from './fixtures.mjs'
 
-/** Everything a run makes lives here: fixtures, profiles, homes, npm prefixes and caches. */
-export const E = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stage-updates-')))
+// run.mjs builds the fixtures once, then runs each scenario in a process of its own, with
+// E2E_SHARED set to the run's folder. Scenarios run at the same time never share a folder or a port.
+const SHARED = process.env.E2E_SHARED
+/** The run's folder: the fixtures, the runtime and the signature every scenario uses. */
+export const F = SHARED ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stage-updates-')))
+/** This process's own folder for profiles, homes, npm prefixes and caches. It sits inside the run's, where the fixtures' hooks allow them. */
+export const E = SHARED ? fs.mkdtempSync(`${F}/s-`) : F
 /** The folder of the Node that runs `stage`, as the person's own Node would. */
 export const N = process.env.E2E_NODE ?? path.dirname(process.execPath)
 export const NODE_V = execFileSync(`${N}/node`, ['-v'], { encoding: 'utf8' }).trim()
@@ -26,25 +31,26 @@ export async function until(fn, ms = 20000, every = 150) {
   }
 }
 
-const RUNTIMES = `${E}/rt/home/Library/Application Support/Stage/Runtime`
-let runtime = null
+const RUNTIMES = `${F}/rt/home/Library/Application Support/Stage/Runtime`
+const findRuntime = () => fs.readdirSync(RUNTIMES).find((n) => n.endsWith(`-r${runtimeRevision()}`))
+let runtime = SHARED ? findRuntime() : null
 
 /** Builds the fixtures, downloads the runtime once for every test to copy, and fetches a real signature. */
 export async function prepare() {
-  const env = { HOME: `${E}/rt/home`, PATH: `${N}:/usr/bin:/bin`, TMPDIR: process.env.TMPDIR, npm_config_cache: `${E}/npm-cache`, npm_config_update_notifier: 'false' }
+  const env = { HOME: `${F}/rt/home`, PATH: `${N}:/usr/bin:/bin`, TMPDIR: process.env.TMPDIR, npm_config_cache: `${F}/npm-cache`, npm_config_update_notifier: 'false' }
   fs.mkdirSync(env.HOME, { recursive: true })
   console.log('building fixtures')
-  buildFixtures(E, `${N}/npm`)
+  buildFixtures(F, `${N}/npm`)
   console.log('downloading the runtime')
-  execFileSync(`${N}/node`, [`${E}/fix/0.4.0/dist/bin/stage.js`, '--prepare-runtime'], { env, stdio: ['ignore', 'inherit', 'inherit'] })
-  runtime = fs.readdirSync(RUNTIMES).find((n) => n.endsWith(`-r${runtimeRevision()}`))
+  execFileSync(`${N}/node`, [`${F}/fix/0.4.0/dist/bin/stage.js`, '--prepare-runtime'], { env, stdio: ['ignore', 'inherit', 'inherit'] })
+  runtime = findRuntime()
   if (!runtime) throw new Error(`no runtime in ${RUNTIMES}`)
   // A real release's signature, which the fixtures don't match, for the test that turns checking back on.
   console.log('fetching a signature')
-  fs.mkdirSync(`${E}/signature`)
+  fs.mkdirSync(`${F}/signature`)
   const res = await fetch('https://registry.npmjs.org/-/npm/v1/attestations/stage-browser@0.3.2')
   if (!res.ok) throw new Error(`attestations for 0.3.2: HTTP ${res.status}`)
-  fs.writeFileSync(`${E}/signature/0.3.2.json`, Buffer.from(await res.arrayBuffer()))
+  fs.writeFileSync(`${F}/signature/0.3.2.json`, Buffer.from(await res.arrayBuffer()))
 }
 
 export const srv = { latest: '0.5.0', status: 200, slow: 0, log: [], cut: false, missing: false, dlMs: 15000 }
@@ -60,9 +66,9 @@ export const server = http.createServer(async (req, res) => {
   srv.log.push({ url: u, headers: req.headers })
   if (srv.status !== 200) return res.writeHead(srv.status).end()
   if (u === '/-/package/stage-browser/dist-tags') return res.end(JSON.stringify({ latest: srv.latest }))
-  if (u.startsWith('/-/npm/v1/attestations/')) return res.end(fs.readFileSync(`${E}/signature/0.3.2.json`))
+  if (u.startsWith('/-/npm/v1/attestations/')) return res.end(fs.readFileSync(`${F}/signature/0.3.2.json`))
   const v = /^\/stage-browser\/-\/stage-browser-(\d+\.\d+\.\d+)\.tgz$/.exec(u)?.[1]
-  const file = `${E}/fix/stage-browser-${v}.tgz`
+  const file = `${F}/fix/stage-browser-${v}.tgz`
   if (!v || srv.missing || !fs.existsSync(file)) return res.writeHead(404).end()
   const body = fs.readFileSync(file)
   res.writeHead(200, { 'content-length': body.length })
@@ -103,7 +109,7 @@ export const procs = () => execFileSync('/bin/ps', ['-axww', '-o', 'pid=,command
 export const alive = (pid) => { try { process.kill(pid, 0); return true } catch { return false } }
 export const version = (root) => { try { return JSON.parse(fs.readFileSync(`${root}/package.json`)).version } catch { return null } }
 
-let port = 41700, seq = 0
+let port = Number(process.env.E2E_PORT_BASE ?? 41700), seq = 0
 export class Box {
   constructor(label, { weird = false, extra = {} } = {}) {
     this.dir = fs.mkdtempSync(`${E}/r${++seq}-`)
@@ -121,20 +127,20 @@ export class Box {
     console.log(`\n## ${label}  (${path.basename(this.dir)})`)
   }
   npm(...args) { return execFileSync(`${N}/npm`, args, { env: this.env, cwd: this.dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) }
-  global(v) { this.npm('i', '-g', `${E}/fix/stage-browser-${v}.tgz`); return (this.root = `${this.prefix}/lib/node_modules/stage-browser`) }
+  global(v) { this.npm('i', '-g', `${F}/fix/stage-browser-${v}.tgz`); return (this.root = `${this.prefix}/lib/node_modules/stage-browser`) }
   /** Another global install, as a second Node version would have, leaving this.root alone. */
   globalAt(prefix, v) {
-    execFileSync(`${N}/npm`, ['i', '-g', `${E}/fix/stage-browser-${v}.tgz`], { env: { ...this.env, npm_config_prefix: prefix }, cwd: this.dir, stdio: ['ignore', 'pipe', 'pipe'] })
+    execFileSync(`${N}/npm`, ['i', '-g', `${F}/fix/stage-browser-${v}.tgz`], { env: { ...this.env, npm_config_prefix: prefix }, cwd: this.dir, stdio: ['ignore', 'pipe', 'pipe'] })
     return `${prefix}/lib/node_modules/stage-browser`
   }
   npx(v) {
-    this.npm('exec', '--yes', `--package=${E}/fix/stage-browser-${v}.tgz`, '--', 'stage', '--version')
+    this.npm('exec', '--yes', `--package=${F}/fix/stage-browser-${v}.tgz`, '--', 'stage', '--version')
     const base = `${this.dir}/cache/_npx`
     return (this.root = `${base}/${fs.readdirSync(base)[0]}/node_modules/stage-browser`)
   }
   local(v) {
     fs.mkdirSync(`${this.dir}/proj`); fs.writeFileSync(`${this.dir}/proj/package.json`, '{"name":"p","version":"1.0.0"}')
-    this.npm('i', '--prefix', `${this.dir}/proj`, `${E}/fix/stage-browser-${v}.tgz`)
+    this.npm('i', '--prefix', `${this.dir}/proj`, `${F}/fix/stage-browser-${v}.tgz`)
     return (this.root = `${this.dir}/proj/node_modules/stage-browser`)
   }
   start(args = [], { root = this.root, env = {}, cwd = this.dir } = {}) {

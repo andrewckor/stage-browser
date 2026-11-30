@@ -24,7 +24,7 @@ npm run selftest
 
 CI runs all four, the selftest on a macOS runner with a 1024x768 display. Locally it needs a Mac with an unlocked display. If you can't run it, say so in your summary rather than leaving it out.
 
-If you change anything in `src/update/`, `src/bin/` or `src/main/updates.ts`, also run `npm run test:updates` ([test/updates/README.md](test/updates/README.md)), or the scenarios your change touches. CI runs it on Node 22, 24 and 26. Test hooks go in `test/updates/fixtures.mjs`, which patches them into throwaway copies, never into `src/`.
+If you change anything in `src/update/`, `src/bin/` or `src/main/updates.ts`, also run `npm run test:updates` ([test/updates/README.md](test/updates/README.md)), or the scenarios your change touches. CI runs it on Node 22, 24 and 26 after a merge to main, and on a pull request on Node 26, unless the pull request changes only files the update tests never reach (the list is in `.github/workflows/checks.yml`). Test hooks go in `test/updates/fixtures.mjs`, which patches them into throwaway copies, never into `src/`.
 
 ## Rules
 

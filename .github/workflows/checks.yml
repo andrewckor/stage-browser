@@ -1,9 +1,12 @@
-# Typecheck, lint and build on every push and PR. The release workflow runs
-# its own copy of these, so a broken version bump can't publish. The selftest
-# job runs the scripted end-to-end checks in a real window on the runner's
-# desktop and keeps the screenshots. The updates job installs throwaway copies
-# of this build and updates between them, once per Node major that `stage`
-# may run on.
+# Audit, typecheck, lint, build and selftest on every push and PR. The release
+# workflow runs its own copy of the first four, so a broken version bump can't
+# publish. The selftest runs the scripted end-to-end checks in a real window on
+# the runner's desktop and keeps the screenshots. The updates job installs
+# throwaway copies of this build and updates between them: on main once per
+# Node major that `stage` may run on, on a pull request on the newest only, and
+# not at all for a pull request that changes nothing the updater reaches.
+#
+# Mac runners are scarce, so a pull request asks for two at most.
 
 name: Checks
 
@@ -20,10 +23,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    # Linux, so deciding never waits for a Mac.
+    runs-on: ubuntu-latest
+    outputs:
+      updates: ${{ steps.diff.outputs.updates }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          # Files the update tests never reach: docs, icons, the selftest, and
+          # features they never open. A file not listed here runs them.
+          UNREACHED: '^(.*\.md|LICENSE|\.gitignore|docs/.*|build/icon\.(icns|png|svg)|\.github/(dependabot\.yml|workflows/release\.yml)|scripts/ui-preview\.mts|src/main/(selftest|prompter|site-permissions|google-sign-in|extensions|crx|web-store|suggest|context-menu)\.ts|src/preload/(google-sign-in|extension-compat)\.ts|src/ui/(prompter\.(html|css|ts)|newtab\.html|mock\.ts))$'
+        run: |
+          if [ "$EVENT" != pull_request ]; then echo updates=true >> "$GITHUB_OUTPUT"; exit 0; fi
+          files=$(git diff --name-only "$BASE...$HEAD")
+          printf '%s\n' "$files"
+          if printf '%s\n' "$files" | grep -qvE "$UNREACHED"; then echo updates=true; else echo updates=false; fi >> "$GITHUB_OUTPUT"
+
   checks:
     runs-on: macos-latest # package.json limits installs to darwin
-    env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,21 +62,7 @@ jobs:
       - run: npm audit --audit-level=moderate
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm run build
-
-  selftest:
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26
-          cache: npm
-      - run: npm ci
-      - run: npm run selftest
+      - run: npm run selftest # builds first
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -60,14 +72,17 @@ jobs:
           retention-days: 14
 
   updates:
+    needs: changes
+    if: needs.changes.outputs.updates == 'true'
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24, 26]
+        node: ${{ fromJSON(github.event_name == 'pull_request' && '[26]' || '[22, 24, 26]') }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: 1 # the tests download Stage's own runtime
+      E2E_JOBS: 3 # scenarios at a time
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

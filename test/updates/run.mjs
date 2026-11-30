@@ -2,15 +2,18 @@
 // proxy on this Mac, and Stage windows driven over the DevTools protocol. See README.md.
 //   node test/updates/run.mjs            every scenario
 //   node test/updates/run.mjs cli npx    only those
+//   E2E_JOBS=3 node test/updates/run.mjs three scenarios at a time
 import fs from 'node:fs'
 import os from 'node:os'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { runtimeRevision } from './fixtures.mjs'
 import { Box, E, N, NODE_V, alive, check, fakeOrigin, origin, prepare, procs, proxy, proxyAt, proxyLog, results, server, sleep, srv, until, version } from './lib.mjs'
 
 const P = (n) => `${origin}/page${n}`
 const tabs = async (b) => { const s = await b.state(); return { urls: s.tabs.map((t) => t.url), active: s.tabs.findIndex((t) => t.id === s.activeTabId) } }
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+/** Exits once stdout has drained: on macOS a pipe is written asynchronously, so a plain exit can cut the log short. */
+const exit = (code) => new Promise(() => process.stdout.write('', () => process.exit(code)))
 /** Stops every process that runs from the work folder, so one scenario's copies can't outlive it. */
 async function sweep() {
   const left = () => procs().filter((p) => p.pid !== process.pid && p.cmd.includes(`${E}/`))
@@ -525,18 +528,46 @@ const pick = process.argv.slice(2)
 const unknown = pick.filter((k) => !S[k])
 if (unknown.length) { console.error(`unknown scenarios: ${unknown.join(' ')}\nscenarios: ${Object.keys(S).join(' ')}`); process.exit(2) }
 if (process.platform !== 'darwin') { console.error('the update tests need macOS'); process.exit(2) }
+// A scenario's own process, started below: run it, hand back its checks, keep its folder if one failed.
+if (process.env.E2E_SHARED) {
+  for (const k of pick) {
+    Object.assign(srv, { latest: '0.5.0', status: 200, slow: 0, cut: false, missing: false, log: [], dlMs: 15000 })
+    try { await S[k]() } catch (e) { check(`${k} ran to the end`, false, String(e.stack)) }
+    await sweep() // a scenario that throws skips its own close()
+  }
+  fs.writeFileSync(process.env.E2E_RESULTS, JSON.stringify(results))
+  server.close(); proxy.close()
+  if (results.every((r) => r.ok)) fs.rmSync(E, { recursive: true, force: true })
+  await exit(0)
+}
+
 console.log(`work folder: ${E}\nstage runs on Node ${NODE_V} from ${N}`)
 await prepare()
-for (const [k, f] of Object.entries(S)) {
-  if (pick.length && !pick.includes(k)) continue
-  Object.assign(srv, { latest: '0.5.0', status: 200, slow: 0, cut: false, missing: false, log: [], dlMs: 15000 })
-  try { await f() } catch (e) { check(`${k} ran to the end`, false, String(e.stack)) }
-  await sweep() // a scenario that throws skips its own close()
-}
+// Each scenario runs in a process of its own with its own registry, proxy and ports, E2E_JOBS at a
+// time. Its output is printed in one piece when it ends.
+const queue = Object.keys(S).filter((k) => !pick.length || pick.includes(k)).map((k, i) => ({ k, i }))
+const jobs = Math.min(queue.length, Math.max(1, Math.floor(Number(process.env.E2E_JOBS)) || 1))
+const scenario = ({ k, i }) => new Promise((resolve) => {
+  const out = `${E}/results-${k}.json`
+  const env = { ...process.env, E2E_SHARED: E, E2E_RESULTS: out, E2E_PORT_BASE: String(41700 + i * 20) }
+  const child = spawn(process.execPath, [import.meta.filename, k], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  let text = ''
+  child.stdout.on('data', (d) => (text += d)); child.stderr.on('data', (d) => (text += d))
+  child.on('close', (code, signal) => {
+    process.stdout.write(text)
+    let got = null
+    try { got = JSON.parse(fs.readFileSync(out, 'utf8')) } catch {}
+    if (got) results.push(...got)
+    else check(`${k} ran to the end`, false, `its process ended with ${signal ?? code} before it finished`)
+    resolve()
+  })
+})
+await Promise.all(Array.from({ length: jobs }, async () => { for (let next; (next = queue.shift()); ) await scenario(next) }))
+await sweep()
 const bad = results.filter((r) => !r.ok)
 console.log(`\nE2E ${results.length - bad.length}/${results.length}`)
 for (const r of bad) console.log(' failed:', r.name)
 server.close(); proxy.close()
 if (bad.length) console.log(`work folder kept: ${E}`)
 else { await sleep(1000); fs.rmSync(E, { recursive: true, force: true }) }
-process.exit(bad.length ? 1 : 0)
+await exit(bad.length ? 1 : 0)
