@@ -145,7 +145,6 @@ export class Prompter {
   private readonly prefs = readPrefs()
   private wanted = false
   private editing = false
-  private visibleToShares = false
   // Where the pointer was at the last look, while presenting.
   private pointerTimer: ReturnType<typeof setInterval> | undefined
   private hovering = false
@@ -244,7 +243,7 @@ export class Prompter {
 
   state(): PrompterState {
     const { source, notes, url, opacity, textSize } = this.prefs
-    return { source, notes, url, opacity, textSize, editing: this.editing, error: this.error, visibleToShares: this.visibleToShares }
+    return { source, notes, url, opacity, textSize, editing: this.editing, error: this.error }
   }
 
   /** Where it sits in the page window's content area. */
@@ -262,9 +261,7 @@ export class Prompter {
 
   /** View › Show Stage UI in Screenshots: lifts the content protection that keeps it out of shares. */
   setVisibleToShares(visible: boolean): void {
-    this.visibleToShares = visible
     if (!this.win.isDestroyed()) this.win.setContentProtection(!visible)
-    this.push()
   }
 
   setShown(shown: boolean): void {

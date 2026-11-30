@@ -28,7 +28,6 @@
   const note = $<HTMLDivElement>('note')
   const empty = $<HTMLParagraphElement>('empty')
   const counter = $<HTMLSpanElement>('counter')
-  const shared = $<HTMLSpanElement>('shared')
 
   let state: PrompterState | null = null
   let notes: string[] = []
@@ -95,7 +94,6 @@
     urlInput.toggleAttribute('aria-invalid', !!s.error)
     urlInput.title = s.error ?? ''
 
-    shared.hidden = !s.visibleToShares
     bar.hidden = !s.editing
     const writing = s.editing && !web
     editor.hidden = !writing

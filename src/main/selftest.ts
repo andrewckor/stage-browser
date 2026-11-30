@@ -836,27 +836,21 @@ export async function run(ctx: Ctx): Promise<void> {
     return { pass: ok, detail: JSON.stringify({ notes: tour.length, alpha, first }) }
   })
 
-  await check('show in screenshots: View menu toggle, no shortcut, lets shares see the bar and the teleprompter, with a badge; off again hides them', async () => {
-    const badge = () => inPrompter<boolean>("!document.getElementById('shared').hidden && getComputedStyle(document.getElementById('shared')).display !== 'none'")
+  await check('show in screenshots: View menu toggle, no shortcut, lets shares see the bar and the teleprompter; off again hides them', async () => {
     const item = () => menuItem('Show Stage UI in Screenshots')
-    const before = { checked: item()?.checked, accelerator: item()?.accelerator ?? null, ui: uiWin.isContentProtected(), prompter: pWin.isContentProtected(), badge: await badge() }
+    const before = { checked: item()?.checked, accelerator: item()?.accelerator ?? null, ui: uiWin.isContentProtected(), prompter: pWin.isContentProtected() }
     item()?.click()
-    const shownBadge = await waitFor(badge, 3000).catch(() => false)
     await sleep(300)
     const list = windowList()
-    const on = { checked: item()?.checked, ui: uiWin.isContentProtected(), prompter: pWin.isContentProtected(), sharing: list[listed(list, pWin)]?.sharing, badge: shownBadge }
-    const c = win.getContentBounds()
-    const b = pWin.getBounds()
-    save('prompter-shared.png', Buffer.from(await composite([await activeTab().wc.capturePage(), await pPage.capturePage()], [{ x: 0, y: 0 }, { x: b.x - c.x, y: b.y - c.y }], c.width), 'base64'))
+    const on = { checked: item()?.checked, ui: uiWin.isContentProtected(), prompter: pWin.isContentProtected(), sharing: list[listed(list, pWin)]?.sharing }
     item()?.click()
-    const hidden = await waitFor(async () => !(await badge()), 3000).catch(() => false)
     await sleep(300)
     const list2 = windowList()
-    const off = { checked: item()?.checked, ui: uiWin.isContentProtected(), prompter: pWin.isContentProtected(), sharing: list2[listed(list2, pWin)]?.sharing, badge: !hidden }
+    const off = { checked: item()?.checked, ui: uiWin.isContentProtected(), prompter: pWin.isContentProtected(), sharing: list2[listed(list2, pWin)]?.sharing }
     const ok =
-      before.checked === false && before.accelerator === null && before.ui && before.prompter && !before.badge &&
-      on.checked === true && !on.ui && !on.prompter && on.sharing !== 0 && on.sharing !== undefined && on.badge &&
-      off.checked === false && off.ui && off.prompter && off.sharing === 0 && !off.badge
+      before.checked === false && before.accelerator === null && before.ui && before.prompter &&
+      on.checked === true && !on.ui && !on.prompter && on.sharing !== 0 && on.sharing !== undefined &&
+      off.checked === false && off.ui && off.prompter && off.sharing === 0
     return { pass: ok, detail: JSON.stringify({ before, on, off }) }
   })
 
