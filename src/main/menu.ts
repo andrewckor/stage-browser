@@ -127,7 +127,7 @@ export function buildMenu(ctx: Ctx): Menu {
         { label: 'Next Note', accelerator: 'Alt+CmdOrCtrl+Down', enabled: prompter.shown, click: () => prompter.step(1) },
         { label: 'Previous Note', accelerator: 'Alt+CmdOrCtrl+Up', enabled: prompter.shown, click: () => prompter.step(-1) },
         { type: 'separator' },
-        { label: 'Show Stage in Screenshots', type: 'checkbox', checked: ctx.visibleToShares, click: () => ctx.setVisibleToShares(!ctx.visibleToShares) },
+        { label: 'Show Stage UI in Screenshots', type: 'checkbox', checked: ctx.visibleToShares, click: () => ctx.setVisibleToShares(!ctx.visibleToShares) },
         { type: 'separator' },
         ...LAYOUTS.map<MenuItemConstructorOptions>(([layout, label]) => ({
           label,

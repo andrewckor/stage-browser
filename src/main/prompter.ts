@@ -260,7 +260,7 @@ export class Prompter {
     this.setShown(!this.wanted)
   }
 
-  /** View › Show Stage in Screenshots: lifts the content protection that keeps it out of shares. */
+  /** View › Show Stage UI in Screenshots: lifts the content protection that keeps it out of shares. */
   setVisibleToShares(visible: boolean): void {
     this.visibleToShares = visible
     if (!this.win.isDestroyed()) this.win.setContentProtection(!visible)

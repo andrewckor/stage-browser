@@ -42,7 +42,7 @@ export interface Ctx {
   setHideExtensionIcons(hide: boolean): void
   setTabLayout(layout: TabLayout): void
   setCheckForUpdates(check: boolean): void
-  // View › Show Stage in Screenshots. Off at every launch.
+  // View › Show Stage UI in Screenshots. Off at every launch.
   visibleToShares: boolean
   setVisibleToShares(visible: boolean): void
 }

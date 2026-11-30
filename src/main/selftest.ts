@@ -838,7 +838,7 @@ export async function run(ctx: Ctx): Promise<void> {
 
   await check('show in screenshots: View menu toggle, no shortcut, lets shares see the bar and the teleprompter, with a badge; off again hides them', async () => {
     const badge = () => inPrompter<boolean>("!document.getElementById('shared').hidden && getComputedStyle(document.getElementById('shared')).display !== 'none'")
-    const item = () => menuItem('Show Stage in Screenshots')
+    const item = () => menuItem('Show Stage UI in Screenshots')
     const before = { checked: item()?.checked, accelerator: item()?.accelerator ?? null, ui: uiWin.isContentProtected(), prompter: pWin.isContentProtected(), badge: await badge() }
     item()?.click()
     const shownBadge = await waitFor(badge, 3000).catch(() => false)

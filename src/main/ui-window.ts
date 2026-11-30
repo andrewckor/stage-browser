@@ -117,7 +117,7 @@ export class UiWindow {
 
   // Shown only with its parent, at the parent's content origin. Child windows follow the parent on
   // their own when it moves; this keeps size and visibility in step.
-  /** View › Show Stage in Screenshots: lifts the content protection that keeps it out of shares. */
+  /** View › Show Stage UI in Screenshots: lifts the content protection that keeps it out of shares. */
   setVisibleToShares(visible: boolean): void {
     if (!this.win.isDestroyed()) this.win.setContentProtection(!visible)
   }

@@ -142,7 +142,7 @@ export interface PrompterState {
   editing: boolean
   // Why the last address was refused, until the next one is tried.
   error: string | null
-  // View › Show Stage in Screenshots is on: screen shares and screenshots include it.
+  // View › Show Stage UI in Screenshots is on: screen shares and screenshots include it.
   visibleToShares: boolean
 }
 

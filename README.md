@@ -57,7 +57,7 @@ Each address becomes a tab. `--size` fixes the window at 16:9, so nothing reflow
 - **Extensions.** Add the ones you use from the Chrome Web Store, with **Extensions → Add Extension from This Page**. Their icons sit in the tab bar.
 - **Terminal start.** `stage <url>` opens the page and hands your prompt back. Run it again and the page joins the open window. No app bundle to sign.
 - **Teleprompter.** <kbd>⇧⌘P</kbd> puts your speaker notes over the page, where you can read them and the audience can't see them. It starts with a few notes that show you around. Notes are split at lines of `---`, and you set the opacity and text size yourself. Or load your own slide app's presenter view in it instead. Point at it to move it by the handle at the bottom or resize it from its bottom right corner, or click **Edit** (or choose **View → Edit Teleprompter…**) to write the notes.
-- **Showing Stage itself.** To record or screenshot Stage's own tab bar and teleprompter, choose **View → Show Stage in Screenshots**. The teleprompter shows a red badge while it's on, and it's off again the next time Stage starts.
+- **Showing Stage itself.** To record or screenshot Stage's own tab bar and teleprompter, choose **View → Show Stage UI in Screenshots**. The teleprompter shows a red badge while it's on, and it's off again the next time Stage starts.
 - **Share sizes.** Window presets at 1280×720, 1440×900, 1600×900 and 1920×1080. Zoom with <kbd>⌘=</kbd> and <kbd>⌘-</kbd> so the back row can read.
 - **Escape hatch.** <kbd>⇧⌘O</kbd> opens the current page in Google Chrome. Zoom and Slack links open in their own apps.
 
