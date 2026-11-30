@@ -9,6 +9,7 @@ import type { BarFlags, Ctx } from './context'
 import { actionCount, createExtensions, setupExtensionStore } from './extensions'
 import { setupGoogleSignIn } from './google-sign-in'
 import { setupIpc } from './ipc'
+import { setupSitePermissions } from './site-permissions'
 import { buildMenu } from './menu'
 import { Prompter } from './prompter'
 import { Reveal } from './reveal'
@@ -340,6 +341,7 @@ async function boot(): Promise<void> {
 
   const s = new Stage(session, saved, launch)
   stage = s
+  setupSitePermissions(s)
 
   // Load installed extensions before the first page so content scripts attach to it.
   const timeout = new Promise<void>((r) => setTimeout(r, EXTENSIONS_TIMEOUT_MS))

@@ -66,6 +66,25 @@ export const writePrompter = (prefs: PrompterPrefs) => writeJson('prompter.json'
 export const readSession = (): Partial<SavedSession> => readJson<Partial<SavedSession>>('session.json', {})
 export const writeSession = (session: SavedSession) => writeJson('session.json', session)
 
+export type SiteAnswer = 'allow' | 'deny'
+
+// { "https://example.com": { "camera": "allow" } }. Maps in memory, so an origin or permission
+// named like an Object property can't reach a prototype.
+export function readSitePermissions(): Map<string, Map<string, SiteAnswer>> {
+  const out = new Map<string, Map<string, SiteAnswer>>()
+  const saved = readJson<unknown>('site-permissions.json', {})
+  if (!saved || typeof saved !== 'object') return out
+  for (const [site, answers] of Object.entries(saved)) {
+    if (!answers || typeof answers !== 'object') continue
+    const entry = new Map<string, SiteAnswer>()
+    for (const [permission, answer] of Object.entries(answers)) if (answer === 'allow' || answer === 'deny') entry.set(permission, answer)
+    if (entry.size) out.set(site, entry)
+  }
+  return out
+}
+export const writeSitePermissions = (sites: Map<string, Map<string, SiteAnswer>>) =>
+  writeJson('site-permissions.json', Object.fromEntries([...sites].map(([site, answers]) => [site, Object.fromEntries(answers)])))
+
 const HISTORY_CAP = 2000
 let history: Map<string, HistoryEntry> | null = null
 let historyTimer: ReturnType<typeof setTimeout> | undefined

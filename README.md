@@ -137,6 +137,9 @@ In `~/Library/Application Support/Stage`. npx, a global install and a clone all 
 **Can I sign in to Google?**
 Yes. Google blocks sign-in from browsers built on Electron, so on `accounts.google.com`, and only there, Stage tells Google it is Firefox, which Google accepts. Gmail, YouTube and every other site see Stage's normal Chrome user agent.
 
+**Will a site get my camera or microphone without asking?**
+No. The first time a site wants your camera, microphone, location, notifications or clipboard, Stage asks, and it remembers your answer for that site. Answer before you share, because the question appears over the page. **View → Reset Permissions for This Site…** forgets the answers so Stage asks again. Until you allow it, a site that checks first sees the permission as blocked, not as "ask": if it then never asks, start its camera or microphone from its own button.
+
 **What does the update check send?**
 Once a day, while you're using your Mac, Stage asks registry.npmjs.org for the newest version number, and asks again an hour after it first sees one. The request carries no cookies, identifiers or installed version, though npm sees your IP address as with any download. Updating also fetches the release from npm and the signing keys from Sigstore. Turn the check off with **Stage → Check for Updates Automatically**, or start Stage with `STAGE_NO_UPDATE_CHECK=1`.
 

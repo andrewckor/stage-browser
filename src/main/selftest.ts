@@ -1,5 +1,5 @@
 // Scripted self-test: `npm run selftest`. No human input. Writes results.json and PNGs, exits 0 or 1.
-import { app, BaseWindow, BrowserWindow, Menu, screen, shell, type NativeImage, type Rectangle, type Size } from 'electron'
+import { app, BaseWindow, BrowserWindow, Menu, dialog, screen, shell, type MessageBoxOptions, type NativeImage, type Rectangle, type Size } from 'electron'
 import { execFileSync, spawn } from 'node:child_process'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -15,6 +15,7 @@ import { installed, type ActionPopup } from './extensions'
 import { firefoxUA, isGoogleSignIn } from './google-sign-in'
 import { fitPrompter, PROMPTER_BAD_URL, PROMPTER_BAR, PROMPTER_EDIT, PROMPTER_GRIP, PROMPTER_MIN, PROMPTER_MOVE, PROMPTER_WELCOME, prompterUrl } from './prompter'
 import type { TabLayout } from '../shared/contract'
+import { answersFor, forget, isAllowed, resetSitePermissions } from './site-permissions'
 import { readPrefs, readPrompter } from './store'
 import { suggest } from './suggest'
 import { NEWTAB_FILE, type Tab } from './tabs'
@@ -1541,6 +1542,135 @@ export async function run(ctx: Ctx): Promise<void> {
       shell.openExternal = original
     }
   })
+
+  // Site permissions. The prompts are answered here: `reply` is the button "pressed". Media is
+  // never allowed, so the run doesn't depend on a camera or trigger macOS's own prompt.
+  {
+    const prompts: MessageBoxOptions[] = []
+    let reply = 1
+    const original = dialog.showMessageBox
+    dialog.showMessageBox = (async (...args: unknown[]) => {
+      prompts.push(args.find((a): a is MessageBoxOptions => !!a && typeof a === 'object' && 'message' in a) ?? { message: '' })
+      return { response: reply, checkboxChecked: false }
+    }) as typeof dialog.showMessageBox
+    const site = pages.origin
+    const other = pages.other
+    forget(site)
+    forget(other)
+    const openAt = async (url: string) => {
+      const t = tabs.create({ url, activate: true })
+      await waitFor(() => !t.loading && t.url.startsWith(url))
+      return t
+    }
+    const js = <T>(t: Tab, code: string): Promise<T> => t.wc.executeJavaScript(code, true) as Promise<T>
+    const asks = (from: number) => prompts.slice(from).map((p) => p.message)
+    try {
+      const page = await openAt(`${site}/?perms`)
+
+      await check('site permissions: an unasked site reads as denied, gets no device names, and nothing asks', async () => {
+        const state = await js<string>(page, 'Notification.permission')
+        const camera = await js<string>(page, "navigator.permissions.query({ name: 'camera' }).then((p) => p.state)")
+        const labels = await js<string[]>(page, 'navigator.mediaDevices.enumerateDevices().then((d) => d.map((x) => x.label).filter(Boolean))')
+        return { pass: state === 'denied' && camera === 'denied' && labels.length === 0 && prompts.length === 0, detail: `${state} ${camera} labels=${labels.length} prompts=${prompts.length}` }
+      })
+
+      await check('site permissions: notifications ask once, naming the site, and Allow is remembered', async () => {
+        reply = 0
+        const n = prompts.length
+        const first = await js<string>(page, 'Notification.requestPermission()')
+        const again = await js<string>(page, 'Notification.requestPermission()')
+        const state = await js<string>(page, 'Notification.permission')
+        const asked = asks(n)
+        const pass = first === 'granted' && again === 'granted' && state === 'granted' && asked.length === 1 && asked[0] === `Allow ${site} to show notifications?`
+        return { pass, detail: `${first} ${again} ${state} ${JSON.stringify(asked)}` }
+      })
+
+      await check('site permissions: Don’t Allow is remembered without asking again', async () => {
+        reply = 1
+        const n = prompts.length
+        const locate = 'new Promise((r) => navigator.geolocation.getCurrentPosition(() => r("ok"), (e) => r("error " + e.code)))'
+        const first = await js<string>(page, locate)
+        const again = await js<string>(page, locate)
+        const asked = asks(n)
+        const pass = first === 'error 1' && again === 'error 1' && asked.length === 1 && asked[0] === `Allow ${site} to know your location?`
+        return { pass, detail: `${first} ${again} ${JSON.stringify(asked)}` }
+      })
+
+      await check('site permissions: camera and microphone share one prompt, and each answer is kept', async () => {
+        reply = 1
+        const n = prompts.length
+        const media = 'navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then(() => "ok", (e) => e.name)'
+        const first = await js<string>(page, media)
+        const again = await js<string>(page, media)
+        const asked = asks(n)
+        const kept = answersFor(site)
+        const pass =
+          first === 'NotAllowedError' && again === 'NotAllowedError' && asked.length === 1 && asked[0] === `Allow ${site} to use your camera and microphone?` &&
+          kept.get('camera') === 'deny' && kept.get('microphone') === 'deny'
+        return { pass, detail: `${first} ${again} ${JSON.stringify(asked)}` }
+      })
+
+      await check('site permissions: another site is asked separately', async () => {
+        reply = 1
+        const n = prompts.length
+        const t = await openAt(`${other}/?perms`)
+        const before = await js<string>(t, 'Notification.permission')
+        const answer = await js<string>(t, 'Notification.requestPermission()')
+        const asked = asks(n)
+        tabs.close(t.id)
+        const pass = before === 'denied' && answer === 'denied' && asked.length === 1 && asked[0] === `Allow ${other} to show notifications?`
+        return { pass, detail: `${before} ${answer} ${JSON.stringify(asked)}` }
+      })
+
+      await check('site permissions: fullscreen is granted without asking; screen capture, unknown extensions and local files are not', async () => {
+        const { session } = ctx
+        const r = {
+          fullscreen: isAllowed(session, site, 'fullscreen'),
+          capture: isAllowed(session, site, 'display-capture'),
+          extension: isAllowed(session, 'chrome-extension://abcdefghijklmnopabcdefghijklmnop', 'notifications'),
+          file: isAllowed(session, null, 'notifications'),
+        }
+        return { pass: r.fullscreen && !r.capture && !r.extension && !r.file, detail: JSON.stringify(r) }
+      })
+
+      await check('site permissions: answers are saved to site-permissions.json', async () => {
+        const file = JSON.parse(readFileSync(join(app.getPath('userData'), 'site-permissions.json'), 'utf8')) as Record<string, Record<string, string>>
+        const mine = file[site] ?? {}
+        const pass =
+          mine.notifications === 'allow' && mine.geolocation === 'deny' && mine.camera === 'deny' && mine.microphone === 'deny' && file[other]?.notifications === 'deny'
+        return { pass, detail: JSON.stringify(file) }
+      })
+
+      await check('site permissions: View › Reset Permissions for This Site lists the answers, Cancel keeps them, Reset forgets them', async () => {
+        tabs.activate(page.id)
+        const item = Menu.getApplicationMenu()
+          ?.items.find((i) => i.label === 'View')
+          ?.submenu?.items.find((i) => i.label === 'Reset Permissions for This Site…')
+        const n = prompts.length
+        reply = 1
+        await resetSitePermissions(ctx)
+        const kept = answersFor(site).size
+        reply = 0
+        await resetSitePermissions(ctx)
+        const left = answersFor(site).size
+        const detail = prompts[n]?.detail ?? ''
+        const listed = detail.includes('Allowed to:\n• show notifications') && detail.includes('• know your location') && detail.includes('• use your camera')
+        const state = await js<string>(page, 'Notification.permission')
+        reply = 1
+        const m = prompts.length
+        await js<string>(page, 'Notification.requestPermission()')
+        const askedAgain = asks(m).length === 1
+        const pass = !!item && prompts[n]?.message === `Reset permissions for ${site}?` && listed && kept === 4 && left === 0 && state === 'denied' && askedAgain
+        return { pass, detail: JSON.stringify({ item: !!item, message: prompts[n]?.message, listed, kept, left, state, askedAgain }) }
+      })
+
+      tabs.close(page.id)
+    } finally {
+      dialog.showMessageBox = original
+      forget(site)
+      forget(other)
+    }
+  }
 
   // Real clicks, so Electron's own window-open path runs (not just openHandler's return value).
   const LINKS_PAGE =

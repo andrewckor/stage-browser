@@ -81,6 +81,18 @@ Relative to the page window's content area (`W × H`), at the same screen origin
 - Traffic lights: the UI draws close, minimize and green buttons (12 px, `#ff5f57` / `#febc2e` / `#28c840`, glyphs on hover) in the leftmost **84 px** of the strip, and they show and hide with the bar. They call `windowAction`: `close`, `minimize` (disabled in full screen), `fullscreen` for green, `zoom` for Option-green.
 - Window dragging: `-webkit-app-region` would drag the child window, not the page window, so it isn't used. A pointerdown on the strip's background (not a tab, button or extension icon) calls `startWindowDrag()`. Main then moves the page window with the cursor until `endWindowDrag()`, sent on the window's `pointerup` or `pointercancel`. Main also stops after 60 s, in case the mouse-up is lost. A double-click there calls `windowAction('double-click')`, which zooms or minimizes per the macOS "double-click a window's title bar" setting.
 
+## Site permissions (`src/main/site-permissions.ts`)
+
+`persist:stage` has a permission request handler and check handler. Without them Electron grants every request without asking.
+
+- **Granted without asking:** `fullscreen`, `clipboard-sanitized-write`, `pointerLock`, `keyboardLock`, `mediaKeySystem`, `storage-access`, `top-level-storage-access`, `openExternal`.
+- **Asked once per site, then remembered:** camera and microphone (a `media` request names one or both; each answer is kept separately), `geolocation`, `notifications`, `clipboard-read`, `midi`, `midiSysex`, `idle-detection`, `window-management`, `fileSystem`. `speaker-selection` follows the microphone answer.
+- **Everything else is denied.** `display-capture` included.
+- The site is the origin of the page in the tab or pop-up, as in Chrome, so a frame's request is asked as the page's. A service worker's check uses its own origin. Only `http(s)` and installed `chrome-extension://` origins can be asked. An installed extension gets `notifications`, `clipboard-read` and `geolocation` without a prompt when its manifest lists them; otherwise it is asked by name.
+- The prompt is a sheet on the page window (or on the pop-up that asked), with **Allow** and **Don’t Allow**; Return and Escape both choose **Don’t Allow**. One prompt shows at a time, and identical requests share it.
+- The check handler answers true only for the list above and for remembered allows. Electron has no "ask" answer, so an unasked permission reads as `denied` in `navigator.permissions.query` and `Notification.permission`. Answering `granted` instead would expose device names to `enumerateDevices` before the user agreed.
+- Answers are kept in `<userData>/site-permissions.json` as `{ "<origin>": { "<permission>": "allow" | "deny" } }`. **View → Reset Permissions for This Site…** lists the active tab's answers and forgets them.
+
 ## `window.stage` (exposed by the preload)
 
 All methods are fire-and-forget unless they return a Promise. The source of truth is `StageApi` in `src/shared/contract.ts`; this sketch mirrors it.

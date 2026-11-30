@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import type { TabLayout } from '../shared/contract'
 import type { Ctx } from './context'
 import { confirmFor, installed } from './extensions'
+import { resetSitePermissions } from './site-permissions'
 import { WEB_STORE_URL, install, remove, webStoreId } from './web-store'
 
 const SIZES: readonly (readonly [number, number])[] = [
@@ -154,6 +155,7 @@ export function buildMenu(ctx: Ctx): Menu {
         },
         { label: 'Enter Full Screen', accelerator: 'Ctrl+Command+F', click: () => win.setFullScreen(!win.isFullScreen()) },
         { type: 'separator' },
+        { label: 'Reset Permissions for This Site…', click: () => void resetSitePermissions(ctx) },
         {
           label: 'Developer Tools',
           accelerator: 'CmdOrCtrl+Alt+I',
