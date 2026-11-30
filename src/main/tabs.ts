@@ -1,4 +1,4 @@
-import { WebContentsView, shell, type BrowserWindowConstructorOptions, type HandlerDetails, type WebContents, type WindowOpenHandlerResponse } from 'electron'
+import { WebContentsView, ipcMain, shell, type BrowserWindowConstructorOptions, type HandlerDetails, type WebContents, type WebFrameMain, type WindowOpenHandlerResponse } from 'electron'
 import { join } from 'node:path'
 import type { StageState, SubmitOptions, TabId } from '../shared/contract'
 import type { Ctx } from './context'
@@ -9,6 +9,8 @@ import { bgColor } from './window'
 
 export const NEWTAB_FILE = join(__dirname, '..', 'ui', 'newtab.html')
 const CLOSED_CAP = 25
+// From src/preload/page-typing.ts: focus moved into (true) or out of (false) a control that uses ← and →.
+const TYPING_CHANNEL = 'stage:page-typing'
 const WEB_SCHEMES = new Set(['http:', 'https:', 'file:', 'about:', 'data:', 'blob:', 'chrome-extension:', 'view-source:', 'devtools:', 'chrome:', 'javascript:'])
 
 export interface Tab {
@@ -22,6 +24,8 @@ export interface Tab {
   audible: boolean
   muted: boolean
   newTab: boolean
+  // The frame whose focus is in a control that uses ← and →, if any.
+  typingFrame: string | null
 }
 
 export interface CreateTabOptions {
@@ -43,6 +47,8 @@ function isExternal(url: string): boolean {
   return !!scheme && !WEB_SCHEMES.has(scheme)
 }
 
+const frameKey = (f: WebFrameMain) => `${f.processId}:${f.routingId}`
+
 function openExternal(url: string): void {
   shell.openExternal(url).catch(() => {})
 }
@@ -55,6 +61,20 @@ export class Tabs {
 
   constructor(ctx: Ctx) {
     this.ctx = ctx
+    ipcMain.on(TYPING_CHANNEL, (e, typing: unknown) => {
+      const tab = this.list.find((t) => t.wc === e.sender)
+      const frame = e.senderFrame
+      if (!tab || !frame || typeof typing !== 'boolean') return
+      const key = frameKey(frame)
+      if (typing) tab.typingFrame = key
+      else if (tab.typingFrame === key) tab.typingFrame = null
+    })
+  }
+
+  /** Whether the page has focus in a control that uses ← and →, such as a text field. */
+  typing(tab: Tab): boolean {
+    const frame = tab.wc.focusedFrame ?? tab.wc.mainFrame
+    return tab.typingFrame !== null && frameKey(frame) === tab.typingFrame
   }
 
   get(id: TabId): Tab | undefined {
@@ -72,7 +92,7 @@ export class Tabs {
       : new WebContentsView({ webPreferences: { session: ctx.session, sandbox: true, contextIsolation: true, nodeIntegration: false } })
     view.setBackgroundColor(bgColor())
     const wc = view.webContents
-    const tab: Tab = { id: wc.id, view, wc, title: '', url: '', favicon: null, loading: false, audible: false, muted: false, newTab: false }
+    const tab: Tab = { id: wc.id, view, wc, title: '', url: '', favicon: null, loading: false, audible: false, muted: false, newTab: false, typingFrame: null }
     this.list.splice(opts.index ?? this.list.length, 0, tab)
     ctx.win.contentView.addChildView(view)
     view.setBounds(ctx.tabBounds())
@@ -122,7 +142,21 @@ export class Tabs {
       push()
     })
     wc.on('did-start-navigation', (e) => {
-      if (e.isMainFrame && !e.isSameDocument) tab.favicon = null
+      if (!e.isMainFrame || e.isSameDocument) return
+      tab.favicon = null
+      tab.typingFrame = null
+    })
+    // The teleprompter's shortcut is Stage's before the page's, and while it presents, ← and → on
+    // the page move it instead.
+    wc.on('before-input-event', (e, input) => {
+      const { prompter } = this.ctx
+      if (prompter.takesShortcut(input) || prompter.takesKey(input, this.typing(tab))) e.preventDefault()
+    })
+    // Pop-up windows too, such as a slide app's presenter view.
+    wc.on('did-create-window', (popup) => {
+      popup.webContents.on('before-input-event', (e, input) => {
+        if (this.ctx.prompter.takesShortcut(input)) e.preventDefault()
+      })
     })
     wc.on('did-start-loading', () => {
       tab.loading = true

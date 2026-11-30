@@ -13,8 +13,9 @@ import type { Ctx } from './context'
 import { idFromPublicKey, unzip, verifyCrx } from './crx'
 import { installed, type ActionPopup } from './extensions'
 import { firefoxUA, isGoogleSignIn } from './google-sign-in'
+import { fitPrompter, PROMPTER_BAD_URL, PROMPTER_BAR, PROMPTER_EDIT, PROMPTER_GRIP, PROMPTER_MIN, PROMPTER_MOVE, PROMPTER_WELCOME, prompterUrl } from './prompter'
 import type { TabLayout } from '../shared/contract'
-import { readPrefs } from './store'
+import { readPrefs, readPrompter } from './store'
 import { suggest } from './suggest'
 import { NEWTAB_FILE, type Tab } from './tabs'
 import { resolveInput } from './url'
@@ -218,6 +219,15 @@ const TEST_PAGES: Record<string, string> = {
   '/': testPage('Stage Test Page', '#5bc463', 'STAGE TEST PAGE'),
   '/wiki/Web_browser': testPage('Web browser - Stage Test Wiki', '#3a63f5', 'WEB BROWSER'),
   '/wiki/Google_Chrome': testPage('Google Chrome - Stage Test Wiki', '#f5c93a', 'GOOGLE CHROME'),
+  // Stands in for a slide app in the teleprompter: it keeps the keys it hears.
+  '/slides':
+    '<!doctype html><meta charset="utf-8"><title>Slides</title>' +
+    '<style>html,body{margin:0;height:100%;background:#1e2a44;color:#fff;font:600 28px system-ui;display:grid;place-items:center}</style>' +
+    '<body>SLIDE 1<script>window.keys=[];addEventListener("keydown",e=>{keys.push(e.key);document.body.textContent="SLIDE "+(1+keys.filter(k=>k==="ArrowRight").length-keys.filter(k=>k==="ArrowLeft").length)})</script>',
+  // A page with a text field, for the arrows the teleprompter takes: it keeps the keys it hears.
+  '/form':
+    '<!doctype html><meta charset="utf-8"><title>Form</title>' +
+    '<body><input id="field" value="abcdef" autocomplete="off"><script>window.keys=[];addEventListener("keydown",e=>keys.push(e.key))</script>',
 }
 
 async function serveTestPages(): Promise<{ origin: string; other: string }> {
@@ -255,6 +265,15 @@ export async function run(ctx: Ctx): Promise<void> {
   }
   const save = (name: string, data: string | Buffer) => writeFileSync(join(OUT, name), data)
   const { tabs, reveal, win } = ctx
+  // STAGE_SELFTEST_DISPLAY=internal runs the test window on a Mac's built-in screen, when another
+  // display is the main one.
+  const internal = process.env.STAGE_SELFTEST_DISPLAY === 'internal' ? screen.getAllDisplays().find((d) => d.internal) : undefined
+  if (internal) {
+    const { workArea: a } = internal
+    const b = win.getBounds()
+    win.setBounds({ x: a.x + Math.round((a.width - b.width) / 2), y: a.y + Math.max(0, Math.round((a.height - b.height) / 2)), width: Math.min(b.width, a.width), height: Math.min(b.height, a.height) })
+    await sleep(300)
+  }
   const uiWin = ctx.ui.win
   const ui = ctx.ui.view.webContents
   // The UI window should sit exactly over the page window's content area, `height` tall.
@@ -728,11 +747,490 @@ export async function run(ctx: Ctx): Promise<void> {
     return { pass: floatH === 72 && clicked === 1 && hidden && pinnedH === 52, detail: JSON.stringify({ floatH, clicked, hidden, pinnedH }) }
   })
 
-  // --- Sidebar layouts. The poller reads the real cursor, so these checks stand in a fake one. ---
+  // The teleprompter and the sidebars read the real cursor, so their checks stand in a fake one.
   const realCursor = screen.getCursorScreenPoint.bind(screen)
   const cursorAt = (p: { x: number; y: number } | null) => {
     screen.getCursorScreenPoint = p ? () => p : realCursor
   }
+
+  // --- Teleprompter. ---
+  const prompter = ctx.prompter
+  const pWin = prompter.win
+  const pPage = prompter.notes.webContents
+  const menuItem = (label: string) =>
+    (Menu.getApplicationMenu()?.items ?? []).flatMap((m) => m.submenu?.items ?? []).find((i) => i.label === label)
+  const inPrompter = <T>(js: string): Promise<T> => pPage.executeJavaScript(js)
+  // On-screen windows of this process, front to back, from the window server.
+  const windowList = (): { bounds: Rectangle; sharing: number }[] => {
+    const js = "ObjC.import('CoreGraphics'); JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0))))"
+    const all = JSON.parse(execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', js], { encoding: 'utf8' })) as Record<string, unknown>[]
+    return all
+      .filter((w) => w.kCGWindowOwnerPID === process.pid && w.kCGWindowLayer === 0)
+      .map((w) => {
+        const b = w.kCGWindowBounds as Record<string, number>
+        return { bounds: { x: b.X ?? 0, y: b.Y ?? 0, width: b.Width ?? 0, height: b.Height ?? 0 }, sharing: Number(w.kCGWindowSharingState) }
+      })
+  }
+  const listed = (list: ReturnType<typeof windowList>, w: BaseWindow) => list.findIndex((x) => sameRect(x.bounds, w.getBounds()))
+
+  await check('teleprompter: protected child window, hidden at launch, takes no clicks or focus', async () => {
+    const child = win.getChildWindows().some((w) => w.id === pWin.id) && pWin.getParentWindow()?.id === win.id
+    const item = menuItem('Show Teleprompter')
+    const ok = child && pWin.isContentProtected() && !pWin.isFocusable() && !pWin.isVisible() && !prompter.shown && item?.accelerator === 'CmdOrCtrl+Shift+P' && item.checked === false
+    const next = menuItem('Next Note')
+    return { pass: ok && next?.enabled === false, detail: JSON.stringify({ child, protected: pWin.isContentProtected(), focusable: pWin.isFocusable(), visible: pWin.isVisible(), accelerator: item?.accelerator, nextEnabled: next?.enabled }) }
+  })
+
+  await check('teleprompter: the shortcut shows it top centre in the content area, under the tab bar, left out of shares', async () => {
+    reveal.setHover(true)
+    try {
+      tabs.activate(t1.id)
+      reveal.show()
+      await waitFor(() => uiWin.isVisible())
+      menuItem('Show Teleprompter')?.click()
+      await waitFor(() => pWin.isVisible() && !pPage.isLoading())
+      await sleep(400)
+      const c = win.getContentBounds()
+      const b = pWin.getBounds()
+      const centred = Math.abs(b.x + b.width / 2 - (c.x + c.width / 2)) <= 1 && b.y === c.y + 16
+      const inside = b.x >= c.x && b.y >= c.y && b.x + b.width <= c.x + c.width && b.y + b.height <= c.y + c.height
+      const list = windowList()
+      const [iUi, iP, iPage] = [listed(list, uiWin), listed(list, pWin), listed(list, win)]
+      const stacked = iUi >= 0 && iP > iUi && (iPage < 0 || iPage > iP)
+      const hiddenFromShares = list[iP]?.sharing === 0
+      const focus = BaseWindow.getFocusedWindow()?.id !== pWin.id
+      const menu = menuItem('Show Teleprompter')?.checked === true && menuItem('Next Note')?.enabled === true
+      return {
+        pass: prompter.shown && centred && inside && stacked && hiddenFromShares && focus && menu,
+        detail: JSON.stringify({ b, c, order: { ui: iUi, prompter: iP, page: iPage }, sharing: list[iP]?.sharing, focus, menu }),
+      }
+    } finally {
+      reveal.setHover(false)
+    }
+  })
+
+  const NOTES = ['Open with the customer story', `The numbers\n${Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join('\n')}`, 'Close and take questions']
+  const noteShown = () => inPrompter<{ note: string; counter: string; scroll: number }>("({ note: document.getElementById('note').textContent, counter: document.getElementById('counter').textContent, scroll: document.getElementById('note').scrollTop })")
+
+  await check('teleprompter notes: a new profile starts with notes on how to use it, on a backdrop with round corners', async () => {
+    const tour = PROMPTER_WELCOME.split('\n---\n')
+    let alpha = { corner: -1, middle: -1 }
+    const first = await waitFor(async () => {
+      const n = await noteShown()
+      return n.counter === `1 / ${tour.length}` && n
+    }, 3000).catch(() => null)
+    if (first) {
+      const c = win.getContentBounds()
+      const b = pWin.getBounds()
+      const page = await activeTab().wc.capturePage()
+      const own = await pPage.capturePage()
+      // A square backdrop shows here as an opaque corner pixel.
+      const size = own.getSize()
+      const bmp = own.toBitmap()
+      const scale = Math.sqrt(bmp.length / 4 / (size.width * size.height))
+      const at = (x: number, y: number) => bmp[(Math.round(y * scale) * Math.round(size.width * scale) + Math.round(x * scale)) * 4 + 3] ?? -1
+      alpha = { corner: at(1, 1), middle: at(size.width / 2, size.height - 4) }
+      save('prompter-welcome.png', Buffer.from(await composite([page, own], [{ x: 0, y: 0 }, { x: b.x - c.x, y: b.y - c.y }], c.width), 'base64'))
+    }
+    const ok = prompter.state().notes === PROMPTER_WELCOME && tour.length >= 5 && first?.note === tour[0] && alpha.corner === 0 && alpha.middle > 0
+    return { pass: ok, detail: JSON.stringify({ notes: tour.length, alpha, first }) }
+  })
+
+  // The Edit button's centre, in the teleprompter's own coordinates.
+  const editButton = () => ({ x: pWin.getBounds().width - PROMPTER_EDIT.inset - PROMPTER_EDIT.width / 2, y: PROMPTER_EDIT.inset + PROMPTER_EDIT.height / 2 })
+  const hovered = () => inPrompter<boolean>("document.body.classList.contains('hover')")
+  // A capture of the page with the teleprompter's own page over it, `dy` down from its top.
+  const capturePrompter = async (name: string, under: NativeImage[] = [], dy = 0) => {
+    const c = win.getContentBounds()
+    const b = pWin.getBounds()
+    const page = await activeTab().wc.capturePage()
+    const at = { x: b.x - c.x, y: b.y - c.y }
+    const layers = [page, ...under, await pPage.capturePage()]
+    const offsets = [{ x: 0, y: 0 }, ...under.map(() => at), { x: at.x, y: at.y + dy }]
+    save(name, Buffer.from(await composite(layers, offsets, c.width), 'base64'))
+  }
+
+  await check('teleprompter: pointing at it shows the Edit button, and only the button takes clicks', async () => {
+    const ignored: boolean[] = []
+    const real = pWin.setIgnoreMouseEvents.bind(pWin)
+    pWin.setIgnoreMouseEvents = (ignore, options) => {
+      ignored.push(ignore)
+      real(ignore, options)
+    }
+    try {
+      const b = pWin.getBounds()
+      const away = { x: b.x + b.width + 20, y: b.y + b.height + 20 }
+      cursorAt(away)
+      const clear = await waitFor(async () => !(await hovered()), 2000).catch(() => false)
+      cursorAt({ x: b.x + 60, y: b.y + b.height - 30 })
+      const shown = await waitFor(hovered, 2000).catch(() => false)
+      await sleep(150)
+      const overNote = ignored.length === 0
+      await sleep(250) // the fade
+      await capturePrompter('prompter-hover.png')
+      const btn = editButton()
+      cursorAt({ x: b.x + btn.x, y: b.y + btn.y })
+      const takes = await waitFor(() => ignored.at(-1) === false, 2000).catch(() => false)
+      cursorAt(away)
+      const gone = await waitFor(async () => ignored.at(-1) === true && !(await hovered()), 2000).catch(() => false)
+      const ok = clear && shown && overNote && takes && gone && !pWin.isFocusable() && !prompter.state().editing
+      return { pass: ok, detail: JSON.stringify({ clear, shown, overNote, takes, gone, ignored }) }
+    } finally {
+      pWin.setIgnoreMouseEvents = real
+      cursorAt(null)
+    }
+  })
+
+  // Drags a control of the teleprompter's while presenting, from `from` (in its own coordinates) by 60 × 30.
+  const dragWhilePresenting = async (from: { x: number; y: number }, expect: (b: Rectangle) => Rectangle, modifiers: 'alt'[] = []) => {
+    const ignored: boolean[] = []
+    const real = pWin.setIgnoreMouseEvents.bind(pWin)
+    pWin.setIgnoreMouseEvents = (ignore, options) => {
+      ignored.push(ignore)
+      real(ignore, options)
+    }
+    const r0 = prompter.bounds()
+    try {
+      const b = pWin.getBounds()
+      const want = expect(b)
+      const same = (r: Rectangle) => sameRect(r, want)
+      cursorAt({ x: b.x + from.x, y: b.y + from.y })
+      const takes = await waitFor(async () => ignored.at(-1) === false && (await hovered()), 2000).catch(() => false)
+      const at = { x: Math.round(from.x), y: Math.round(from.y), button: 'left' as const, clickCount: 1, modifiers }
+      pPage.sendInputEvent({ type: 'mouseDown', ...at })
+      await sleep(150) // main takes the drag's starting point when the page's message arrives
+      // The pointer runs ahead of the window; the window keeps the mouse until the mouse-up.
+      cursorAt({ x: b.x + from.x + 60, y: b.y + from.y + 30 })
+      const done = await waitFor(() => same(pWin.getBounds()), 2000).catch(() => false)
+      const held = ignored.at(-1) === false
+      pPage.sendInputEvent({ type: 'mouseUp', ...at })
+      await sleep(100)
+      cursorAt({ x: b.x + from.x + 200, y: b.y + from.y + 30 })
+      await sleep(100)
+      const stopped = same(pWin.getBounds())
+      cursorAt({ x: b.x + b.width + 300, y: b.y + b.height + 300 })
+      const released = await waitFor(() => ignored.at(-1) === true, 2000).catch(() => false)
+      const ok = takes && done && held && stopped && released && !pWin.isFocusable() && !prompter.state().editing
+      return { pass: ok, detail: JSON.stringify({ takes, done, held, stopped, released, ignored, b, want, after: pWin.getBounds() }) }
+    } finally {
+      pWin.setIgnoreMouseEvents = real
+      cursorAt(null)
+      prompter.setBounds(r0)
+    }
+  }
+
+  await check('teleprompter: dragging the corner grip resizes it while presenting, without focusing it', () => {
+    const { width, height } = pWin.getBounds()
+    return dragWhilePresenting({ x: width - PROMPTER_GRIP / 2, y: height - PROMPTER_GRIP / 2 }, (b) => ({ ...b, width: b.width + 60, height: b.height + 30 }))
+  })
+
+  await check('teleprompter: Option while dragging the corner grip resizes it about its centre while presenting', async () => {
+    // It stays inside the window, so leave it room to grow upwards.
+    const r = prompter.bounds()
+    prompter.setBounds({ ...r, y: r.y + 60 })
+    try {
+      const { width, height } = pWin.getBounds()
+      const grip = { x: width - PROMPTER_GRIP / 2, y: height - PROMPTER_GRIP / 2 }
+      return await dragWhilePresenting(grip, (b) => ({ x: b.x - 60, y: b.y - 30, width: b.width + 120, height: b.height + 60 }), ['alt'])
+    } finally {
+      prompter.setBounds(r)
+    }
+  })
+
+  await check('teleprompter: dragging the handle at the middle of the bottom moves it while presenting, without focusing it', () => {
+    const { width, height } = pWin.getBounds()
+    return dragWhilePresenting({ x: width / 2, y: height - PROMPTER_MOVE.inset - PROMPTER_MOVE.height / 2 }, (b) => ({ ...b, x: b.x + 60, y: b.y + 30 }))
+  })
+
+  await check('teleprompter: while presenting, the page is told which control the pointer is over', async () => {
+    try {
+      const b = pWin.getBounds()
+      const control = () => inPrompter<string | null>('document.body.dataset.control ?? null')
+      const btn = editButton()
+      const spots: [string | null, { x: number; y: number }][] = [
+        ['edit', btn],
+        ['resize', { x: b.width - PROMPTER_GRIP / 2, y: b.height - PROMPTER_GRIP / 2 }],
+        ['move', { x: b.width / 2, y: b.height - PROMPTER_MOVE.inset - PROMPTER_MOVE.height / 2 }],
+        [null, { x: 60, y: b.height / 2 }],
+      ]
+      const seen: Record<string, string | null> = {}
+      for (const [want, p] of spots) {
+        cursorAt({ x: b.x + p.x, y: b.y + p.y })
+        await waitFor(async () => (await control()) === want && (await hovered()), 2000).catch(() => false)
+        seen[want ?? 'note'] = await control()
+      }
+      cursorAt({ x: b.x + b.width + 300, y: b.y + b.height + 300 })
+      const cleared = await waitFor(async () => (await control()) === null && !(await hovered()), 2000).catch(() => false)
+      const ok = seen.edit === 'edit' && seen.resize === 'resize' && seen.move === 'move' && seen.note === null && cleared && !prompter.state().editing
+      return { pass: ok, detail: JSON.stringify({ seen, cleared }) }
+    } finally {
+      cursorAt(null)
+    }
+  })
+
+  await check('teleprompter notes: the Edit button opens a normal window with a bar along the bottom; Done hands focus back, notes split at ---', async () => {
+    const b = pWin.getBounds()
+    const btn = editButton()
+    cursorAt({ x: b.x + btn.x, y: b.y + btn.y })
+    try {
+      await waitFor(hovered, 2000)
+      const click = { x: Math.round(btn.x), y: Math.round(btn.y), button: 'left' as const, clickCount: 1 }
+      pPage.sendInputEvent({ type: 'mouseDown', ...click })
+      pPage.sendInputEvent({ type: 'mouseUp', ...click })
+      await waitFor(() => pWin.isFocusable() && prompter.state().editing, 3000)
+    } finally {
+      cursorAt(null)
+    }
+    const layout = await waitFor(
+      () =>
+        inPrompter<{ editor: number; bar: number; bottom: number } | false>(
+          "(() => { const e = document.getElementById('editor'), b = document.getElementById('bar'); return !e.hidden && !b.hidden && document.activeElement === e && { editor: e.getBoundingClientRect().height, bar: b.getBoundingClientRect().height, bottom: innerHeight - b.getBoundingClientRect().bottom } })()",
+        ),
+      3000,
+    ).catch(() => false)
+    const atBottom = typeof layout === 'object' && layout.bar === PROMPTER_BAR && layout.bottom === 0 && layout.editor > 0
+    const text = `${NOTES[0]}\n---\n${NOTES[1]}\n  ---  \n\n---\n${NOTES[2]}\n`
+    await inPrompter(`(() => { const e = document.getElementById('editor'); e.value = ${JSON.stringify(text)}; e.dispatchEvent(new Event('input')); e.setSelectionRange(0, 0); e.scrollTop = 0 })()`)
+    await sleep(200)
+    await capturePrompter('prompter-edit.png')
+    await inPrompter("document.getElementById('done').click()")
+    await waitFor(() => !prompter.state().editing && prompter.state().notes === text, 3000)
+    await sleep(200)
+    const first = await noteShown()
+    const back = !pWin.isFocusable()
+    return { pass: atBottom && back && first.note === NOTES[0] && first.counter === '1 / 3', detail: JSON.stringify({ layout, back, first }) }
+  })
+
+  await check('teleprompter notes: Next scrolls a long note before moving on, Previous goes back', async () => {
+    const seen: string[] = []
+    menuItem('Next Note')?.click()
+    await sleep(100)
+    const second = await noteShown()
+    seen.push(second.counter)
+    prompter.step(1)
+    await sleep(700) // the scroll is animated
+    const scrolled = await noteShown()
+    seen.push(scrolled.counter)
+    for (let i = 0; i < 12 && (await noteShown()).counter !== '3 / 3'; i++) {
+      prompter.step(1)
+      await sleep(700)
+    }
+    const third = await noteShown()
+    prompter.step(1) // past the last note: stays
+    await sleep(100)
+    const still = await noteShown()
+    menuItem('Previous Note')?.click()
+    await sleep(100)
+    const prev = await noteShown()
+    const ok = second.note.startsWith('The numbers') && second.counter === '2 / 3' && scrolled.counter === '2 / 3' && scrolled.scroll > 0 && third.note === NOTES[2] && still.counter === '3 / 3' && prev.counter === '2 / 3'
+    return { pass: ok, detail: JSON.stringify({ seen, scroll: scrolled.scroll, third: third.counter, still: still.counter, prev: prev.counter }) }
+  })
+
+  await check('teleprompter: ← and → on the page move it, except in a text field or with a modifier', async () => {
+    const back = activeTab()
+    const t = tabs.create({ url: `${pages.origin}/form`, activate: true })
+    try {
+      await waitFor(() => !t.wc.isLoading() && t.wc.getURL().endsWith('/form'), 5000)
+      win.focus()
+      t.wc.focus()
+      const press = async (keyCode: string, modifiers: Electron.KeyboardInputEvent['modifiers'] = []) => {
+        t.wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
+        t.wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
+        await sleep(150)
+      }
+      const pageKeys = () => t.wc.executeJavaScript('window.keys.join()') as Promise<string>
+      const field = (js: string) => t.wc.executeJavaScript(`(() => { const f = document.getElementById('field'); ${js} })()`)
+      await press('Left')
+      const left = (await noteShown()).counter
+      await press('Right')
+      const right = (await noteShown()).counter
+      const taken = await pageKeys()
+      await press('Right', ['shift'])
+      const shifted = await pageKeys()
+      await field('f.focus(); f.setSelectionRange(3, 3)')
+      const typing = await waitFor(() => tabs.typing(t), 3000).catch(() => false)
+      await press('Left')
+      const caret = await field('return f.selectionStart')
+      const inField = (await noteShown()).counter
+      await field('f.blur()')
+      const done = await waitFor(() => !tabs.typing(t), 3000).catch(() => false)
+      await press('Left')
+      const afterBlur = (await noteShown()).counter
+      await press('Right')
+      const ok = left === '1 / 3' && right === '2 / 3' && taken === '' && shifted === 'ArrowRight' && typing && caret === 2 && inField === '2 / 3' && done && afterBlur === '1 / 3'
+      // A field's focus events fire only while Stage is the active app; `active` says whether it was.
+      return { pass: ok, detail: JSON.stringify({ left, right, taken, shifted, typing, caret, inField, done, afterBlur, keys: await pageKeys(), active: win.isFocused() }) }
+    } finally {
+      tabs.close(t.id)
+      tabs.activate(back.id)
+    }
+  })
+
+  await check('teleprompter: notes page composite captured', async () => {
+    await inPrompter("document.getElementById('note').scrollTop = 0")
+    reveal.setHover(true)
+    try {
+      reveal.show()
+      await sleep(500)
+      const page = await activeTab().wc.capturePage()
+      const bar = await ui.capturePage()
+      const own = await pPage.capturePage()
+      const c = win.getContentBounds()
+      const b = pWin.getBounds()
+      save('prompter-notes.png', own.toPNG())
+      save('prompter-composite.png', Buffer.from(await composite([page, own, bar], [{ x: 0, y: 0 }, { x: b.x - c.x, y: b.y - c.y }, { x: 0, y: 0 }], c.width), 'base64'))
+      return { pass: own.getSize().width > 0, detail: JSON.stringify(own.getSize()) }
+    } finally {
+      reveal.setHover(false)
+    }
+  })
+
+  await check('teleprompter: opacity, text size and addresses are checked in the main process', async () => {
+    const was = prompter.state().opacity
+    prompter.setOpacity(5)
+    const hi = prompter.state().opacity
+    prompter.setOpacity(-1)
+    const lo = prompter.state().opacity
+    prompter.setOpacity(Number.NaN)
+    const nan = prompter.state().opacity
+    prompter.setOpacity(was)
+    await inPrompter('stagePrompter.setTextSize(500)')
+    const big = await waitFor(() => prompter.state().textSize === 96, 2000).catch(() => false)
+    await inPrompter('stagePrompter.setTextSize(28)')
+    await inPrompter("stagePrompter.setUrl('javascript:alert(1)')")
+    const refused = await waitFor(() => prompter.state().error === PROMPTER_BAD_URL, 2000).catch(() => false)
+    const urlKept = prompter.state().url === ''
+    const urls: [string, string | null][] = [
+      ['docs.google.com/presentation/d/x', 'https://docs.google.com/presentation/d/x'],
+      ['http://127.0.0.1:8080/slides', 'http://127.0.0.1:8080/slides'],
+      ['javascript:alert(1)', null],
+      ['file:///etc/hosts', null],
+      ['data:text/html,hi', null],
+      ['chrome://settings', null],
+      ['https://user:pw@example.com/', null],
+      ['https://' + 'a'.repeat(3000) + '.com', null],
+      ['   ', null],
+    ]
+    const wrong = urls.filter(([input, want]) => prompterUrl(input) !== want).map(([input]) => input.slice(0, 40))
+    const tiny = fitPrompter({ x: -50, y: 9000, width: 10, height: 10 }, 1280, 720)
+    const fits = sameRect(tiny, { x: 0, y: 720 - PROMPTER_MIN.height, width: PROMPTER_MIN.width, height: PROMPTER_MIN.height })
+    const ok = hi === 1 && lo === 0 && nan === 0 && prompter.state().opacity === was && big && refused && urlKept && !wrong.length && fits
+    return { pass: ok, detail: JSON.stringify({ hi, lo, nan, big, refused, urlKept, wrong, tiny }) }
+  })
+
+  let webSession: Electron.Session | null = null
+  await check('teleprompter web page: a private session with the tabs\' cookies; no extensions, Stage APIs, permissions, downloads, pop-ups or file navigation; Next and Previous send arrow keys', async () => {
+    // Signed in in a tab before the teleprompter opens the page.
+    await ctx.session.cookies.set({ url: pages.origin, name: 'signin', value: 'yes' })
+    await inPrompter(`stagePrompter.setSource('web'); stagePrompter.setUrl(${JSON.stringify(`${pages.origin}/slides`)})`)
+    const wc = await waitFor(() => {
+      const p = prompter.page
+      return p && !p.isLoading() && p.getURL().endsWith('/slides') && p
+    }, 10_000)
+    await sleep(300)
+    prompter.step(1)
+    prompter.step(1)
+    prompter.step(-1)
+    const keys = await waitFor(() => wc.executeJavaScript('window.keys.length >= 3 && window.keys.join()'), 3000).catch(() => 'none')
+    const apis = await wc.executeJavaScript('[typeof window.stagePrompter, typeof window.stage, typeof require, typeof process].join()')
+    const popup = await wc.executeJavaScript("window.open('https://example.com') === null")
+    await wc.executeJavaScript("location.href = 'file:///etc/hosts'").catch(() => {})
+    await sleep(500)
+    const stayed = wc.getURL().endsWith('/slides')
+    const ua: string = await wc.executeJavaScript('navigator.userAgent')
+    webSession = wc.session
+    const cookie = () => wc.executeJavaScript('document.cookie')
+    const signedIn = await cookie()
+    await ctx.session.cookies.set({ url: pages.origin, name: 'later', value: '1' })
+    const followed = await waitFor(async () => (await cookie()).includes('later=1'), 3000).catch(() => false)
+    await ctx.session.cookies.remove(pages.origin, 'later')
+    await ctx.session.cookies.remove(pages.origin, 'signin')
+    const signedOut = await waitFor(async () => (await cookie()) === '', 3000).catch(() => false)
+    const own = wc.session !== ctx.session && wc.session !== pPage.session && !wc.session.isPersistent() && wc.session.extensions.getAllExtensions().length === 0
+    const cookies = { signedIn, followed, signedOut, own }
+    const geo = "navigator.permissions.query({ name: 'geolocation' }).then((s) => s.state)"
+    const permissions = {
+      page: await wc.executeJavaScript(geo),
+      asked: await wc.executeJavaScript('Notification.requestPermission()'),
+      tab: await activeTab().wc.executeJavaScript(geo),
+    }
+    // Downloads go to a folder of the test's own, in case the guard ever lets one through.
+    const dlDir = mkdtempSync(join(tmpdir(), 'stage-prompter-dl-'))
+    app.setPath('downloads', dlDir)
+    let dlSeen = false
+    const onDownload = (_e: Electron.Event, _item: Electron.DownloadItem, from: Electron.WebContents) => {
+      if (from === wc) dlSeen = true
+    }
+    wc.session.on('will-download', onDownload)
+    await wc.executeJavaScript("{ const a = document.createElement('a'); a.href = '/slides'; a.download = 'slides.html'; a.click() }")
+    await waitFor(() => dlSeen, 3000).catch(() => {})
+    await sleep(500)
+    wc.session.off('will-download', onDownload)
+    const download = { seen: dlSeen, saved: readdirSync(dlDir).length }
+    rmSync(dlDir, { recursive: true, force: true })
+    const opacity = Math.abs(pWin.getOpacity() - Math.max(0.2, prompter.state().opacity)) < 0.01
+    const page = await activeTab().wc.capturePage()
+    const slides = await wc.capturePage()
+    const c = win.getContentBounds()
+    const b = pWin.getBounds()
+    save('prompter-web-composite.png', Buffer.from(await composite([page, slides], [{ x: 0, y: 0 }, { x: b.x - c.x, y: b.y - c.y }], c.width), 'base64'))
+    const tabApi = await activeTab().wc.executeJavaScript('typeof window.stagePrompter')
+    const ok = keys === 'ArrowRight,ArrowRight,ArrowLeft' && apis === 'undefined,undefined,undefined,undefined' && popup && stayed && !/Electron|Stage\//.test(ua) && signedIn === 'signin=yes' && followed && signedOut && own && opacity && tabApi === 'undefined' &&
+      permissions.page === 'denied' && permissions.asked === 'denied' && permissions.tab === 'granted' && download.seen && download.saved === 0
+    return { pass: ok, detail: JSON.stringify({ keys, apis, popup, stayed, cookies, permissions, download, opacity: pWin.getOpacity(), tabApi }) }
+  })
+
+  await check('teleprompter web page: its own page lies clear over it for the Edit button; editing cuts it to the bar along the bottom', async () => {
+    const wc = prompter.page
+    if (!wc) return { pass: false, detail: 'no web page' }
+    const b = pWin.getBounds()
+    const whole = sameRect(prompter.notes.getBounds(), { x: 0, y: 0, width: b.width, height: b.height })
+    const backdrop = await inPrompter<string>("getComputedStyle(document.body, '::before').display")
+    cursorAt({ x: b.x + 60, y: b.y + b.height - 30 })
+    let shown = false
+    try {
+      shown = await waitFor(hovered, 2000).catch(() => false)
+      await sleep(400)
+      await capturePrompter('prompter-web-hover.png', [await wc.capturePage()])
+    } finally {
+      cursorAt(null)
+    }
+    prompter.edit()
+    const cut = await waitFor(() => prompter.state().editing && prompter.notes.getBounds().height === PROMPTER_BAR, 3000).catch(() => false)
+    const nb = prompter.notes.getBounds()
+    const bottom = nb.y === b.height - PROMPTER_BAR && nb.width === b.width
+    const readable = pWin.getOpacity() >= 0.5
+    await sleep(300)
+    await capturePrompter('prompter-web-edit.png', [await wc.capturePage()], nb.y)
+    await inPrompter("document.getElementById('done').click()")
+    const back = await waitFor(() => !prompter.state().editing && sameRect(prompter.notes.getBounds(), { x: 0, y: 0, width: b.width, height: b.height }), 3000).catch(() => false)
+    const ok = whole && backdrop === 'none' && shown && cut && bottom && readable && back && !pWin.isFocusable()
+    return { pass: ok, detail: JSON.stringify({ whole, backdrop, shown, cut, notes: nb, opacity: pWin.getOpacity(), back }) }
+  })
+
+  await check('teleprompter: back on notes closes the web page and forgets its cookies; the shortcut hides it, before the page sees it; settings saved', async () => {
+    await inPrompter("stagePrompter.setSource('notes')")
+    await waitFor(() => prompter.source === 'notes' && !prompter.page, 3000)
+    const solid = pWin.getOpacity() === 1
+    // Closed, it keeps nothing and follows the tabs no more.
+    await ctx.session.cookies.set({ url: pages.origin, name: 'after', value: '1' })
+    await sleep(300)
+    const left = webSession ? (await webSession.cookies.get({})).length : -1
+    await ctx.session.cookies.remove(pages.origin, 'after')
+    // Google Slides takes ⇧⌘P for its laser pointer; Stage takes it first.
+    const tab = activeTab().wc
+    await tab.executeJavaScript("window.sawP = false; addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'p') window.sawP = true }, true)")
+    tab.sendInputEvent({ type: 'keyDown', keyCode: 'P', modifiers: ['shift', 'meta'] })
+    tab.sendInputEvent({ type: 'keyUp', keyCode: 'P', modifiers: ['shift', 'meta'] })
+    await waitFor(() => !pWin.isVisible(), 3000).catch(() => {})
+    const sawP = await tab.executeJavaScript('window.sawP')
+    prompter.flush()
+    const saved = readPrompter()
+    const ok = solid && left === 0 && sawP === false && !prompter.shown && menuItem('Next Note')?.enabled === false && saved.source === 'notes' && saved.url === `${pages.origin}/slides` && saved.textSize === 28 && typeof saved.notes === 'string' && saved.notes.includes('---')
+    return { pass: ok, detail: JSON.stringify({ solid, left, sawP, shown: prompter.shown, saved: { ...saved, notes: saved.notes?.length } }) }
+  })
+
+  // --- Sidebar layouts. The poller reads the real cursor, so these checks stand in a fake one. ---
   const content = () => win.getContentBounds()
   // The UI window's rect for a sidebar on `side`, in screen coordinates.
   const sidebarRect = (side: 'left' | 'right', pinned: boolean): Rectangle => {
@@ -1288,7 +1786,7 @@ export async function run(ctx: Ctx): Promise<void> {
     win.close()
     await sleep(800) // give the push, poll, save and hide timers a chance to fire
     const left = BaseWindow.getAllWindows().filter((w) => !w.isDestroyed()).length
-    const ok = uncaught.length === 0 && ctx.quitting && win.isDestroyed() && uiWin.isDestroyed() && ui.isDestroyed() && left === 0
+    const ok = uncaught.length === 0 && ctx.quitting && win.isDestroyed() && uiWin.isDestroyed() && ui.isDestroyed() && pWin.isDestroyed() && pPage.isDestroyed() && left === 0
     return { pass: ok, detail: `windows left=${left} ${uncaught.join(' | ').slice(0, 400)}` }
   })
 

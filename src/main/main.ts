@@ -10,6 +10,7 @@ import { actionCount, createExtensions, setupExtensionStore } from './extensions
 import { setupGoogleSignIn } from './google-sign-in'
 import { setupIpc } from './ipc'
 import { buildMenu } from './menu'
+import { Prompter } from './prompter'
 import { Reveal } from './reveal'
 import { flushHistory, readPrefs, readSession, writePrefs, writeSession, type SavedSession } from './store'
 import { Tabs } from './tabs'
@@ -88,6 +89,7 @@ class Stage implements Ctx {
   // Kept apart from session.json so --fresh doesn't reset them.
   readonly prefs = readPrefs()
   readonly updates: Updates
+  readonly prompter: Prompter
   overlay: Overlay | null = null
   popupOpen = false
   quitting = false
@@ -105,6 +107,7 @@ class Stage implements Ctx {
     this.win = win
     this.ui = new UiWindow(win)
     this.drag = new WindowDrag(win)
+    this.prompter = new Prompter(win, this.ui, { session, onChange: () => this.rebuildMenu() })
     this.bar.pinned = !!saved.pinned || args.pin
     this.tabs = new Tabs(this)
     this.reveal = new Reveal(this)
@@ -259,6 +262,7 @@ class Stage implements Ctx {
     if (this.quitting) return
     this.writeSessionNow()
     flushHistory()
+    this.prompter.flush()
     this.quitting = true
     clearTimeout(this.pushTimer)
     clearTimeout(this.saveTimer)
@@ -317,6 +321,7 @@ async function boot(): Promise<void> {
   session.setUserAgent(cleanUA(session.getUserAgent()))
   setupGoogleSignIn(session)
   setupDownloads(session)
+  session.registerPreloadScript({ id: 'stage-page-typing', type: 'frame', filePath: join(__dirname, '..', 'preload', 'page-typing.js') })
 
   const saved = launch.fresh ? {} : readSession()
 

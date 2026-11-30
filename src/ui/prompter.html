@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Teleprompter</title>
+  <link rel="stylesheet" href="prompter.css">
+</head>
+<body>
+  <!-- The teleprompter's own page. Presenting: one note at a time over a backdrop at the chosen
+       opacity, and the Edit button, move handle and resize grip while the pointer is over it. Editing: the notes
+       editor, a bar along the bottom (over a web page, only the bar shows) and the grip. -->
+  <main id="view">
+    <div id="note"></div>
+    <p id="empty" hidden></p>
+    <span id="counter" aria-live="polite"></span>
+  </main>
+  <textarea id="editor" spellcheck="true" aria-label="Speaker notes" hidden
+            placeholder="Write your notes here. A line of only --- starts the next note."></textarea>
+  <button id="edit" type="button" tabindex="-1">Edit</button>
+  <div id="bar" hidden>
+    <div id="source" role="radiogroup" aria-label="Show">
+      <button type="button" role="radio" data-source="notes">Notes</button>
+      <button type="button" role="radio" data-source="web">Web Page</button>
+    </div>
+    <form id="url-form" autocomplete="off">
+      <input id="url" type="text" spellcheck="false" autocapitalize="off" autocorrect="off" placeholder="Web address" aria-label="Web address">
+    </form>
+    <label id="size-field" class="slider" title="Text size">
+      <span class="glyph" aria-hidden="true">A</span>
+      <input id="size" type="range" min="16" max="96" step="1" aria-label="Text size">
+      <span class="glyph large" aria-hidden="true">A</span>
+    </label>
+    <!-- Last before Done, so it stays put when the source changes what's left of it. -->
+    <label class="slider" title="Opacity">
+      <svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+      <input id="opacity" type="range" min="0" max="100" step="1" aria-label="Opacity">
+      <svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.85" fill="currentColor"/></svg>
+    </label>
+    <button id="done" type="button">Done</button>
+  </div>
+  <div id="move" role="button" aria-label="Move" title="Drag to move">
+    <svg viewBox="0 0 11.5 7.3" aria-hidden="true"><g fill="currentColor"><circle cx="1.55" cy="1.55" r="1.05" style="--dx:-0.6px;--dy:-0.3px"/><circle cx="5.75" cy="1.55" r="1.05" style="--dx:0.0px;--dy:-0.3px"/><circle cx="9.95" cy="1.55" r="1.05" style="--dx:0.6px;--dy:-0.3px"/><circle cx="1.55" cy="5.75" r="1.05" style="--dx:-0.6px;--dy:0.3px"/><circle cx="5.75" cy="5.75" r="1.05" style="--dx:0.0px;--dy:0.3px"/><circle cx="9.95" cy="5.75" r="1.05" style="--dx:0.6px;--dy:0.3px"/></g></svg>
+  </div>
+  <div id="resize" role="button" aria-label="Resize" title="Drag to resize">
+    <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M10.5 4.5l-6 6M10.5 8l-2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+  </div>
+  <script src="prompter.js"></script>
+</body>
+</html>

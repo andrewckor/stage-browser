@@ -125,3 +125,64 @@ export type StageApi = { [K in keyof UiCommands]: (...args: UiCommands[K]) => vo
 }
 
 export const channel = <K extends keyof UiCommands | keyof UiQueries | 'state'>(name: K) => `stage:${name}` as const
+
+// --- The teleprompter (src/main/prompter.ts), a second protected child window. Its own page
+// (src/ui/prompter.html) talks to main over these, through window.stagePrompter. ---
+
+// What the teleprompter shows: the speaker notes, or a web page such as the person's own slide app.
+export type PrompterSource = 'notes' | 'web'
+
+export interface PrompterState {
+  source: PrompterSource
+  notes: string
+  url: string
+  // 0–1. Notes: the backdrop behind solid text. A web page: the whole window, never below 0.2.
+  opacity: number
+  textSize: number
+  editing: boolean
+  // Why the last address was refused, until the next one is tried.
+  error: string | null
+}
+
+export type PrompterDrag = 'move' | 'resize'
+export type PrompterControl = 'edit' | PrompterDrag
+
+// Where the pointer is while presenting: over the teleprompter, and over which of its controls. The
+// page can't tell for itself, since a window without focus gets no mouse moves.
+export interface PrompterHover {
+  over: boolean
+  control: PrompterControl | null
+}
+
+export interface PrompterCommands {
+  setNotes: [text: string]
+  setSource: [source: PrompterSource]
+  setUrl: [input: string]
+  setOpacity: [opacity: number]
+  setTextSize: [size: number]
+  startDrag: [kind: PrompterDrag]
+  // Whether Option is held during a resize, which then keeps the centre where it is, as on any Mac window.
+  dragOption: [held: boolean]
+  endDrag: []
+  // The Edit button. Done goes back to presenting.
+  edit: []
+  done: []
+}
+
+export interface PrompterQueries {
+  getState: { args: []; result: PrompterState }
+}
+
+export type PrompterApi = { [K in keyof PrompterCommands]: (...args: PrompterCommands[K]) => void } & {
+  [K in keyof PrompterQueries]: (...args: PrompterQueries[K]['args']) => Promise<PrompterQueries[K]['result']>
+} & {
+  onState(listener: (state: PrompterState) => void): () => void
+  // Next or previous note, from the menu. The page scrolls a long note before moving on.
+  onStep(listener: (delta: 1 | -1) => void): () => void
+  // Where the pointer is, while presenting. Over the teleprompter, the page shows its controls.
+  onHover(listener: (hover: PrompterHover) => void): () => void
+}
+
+// The teleprompter preload is sandboxed and can't import this file, so it spells the prefix out.
+export const PROMPTER_PREFIX = 'stage-prompter:'
+export const prompterChannel = <K extends keyof PrompterCommands | keyof PrompterQueries | 'state' | 'step' | 'hover'>(name: K) => `${PROMPTER_PREFIX}${name}` as const

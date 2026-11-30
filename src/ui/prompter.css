@@ -1,0 +1,311 @@
+/* The teleprompter's own page. Transparent window; the backdrop's alpha is the chosen opacity and
+   the text stays solid, with a shadow so it reads over any page. Always dark, whatever the system
+   appearance: light text on a dark glass reads best over the widest range of pages. */
+
+:root {
+  color-scheme: dark;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --alpha: .7;
+  --text-size: 32px;
+  /* Matches PROMPTER_RADIUS in src/main/prompter.ts, which rounds a web page the same. */
+  --radius: 16px;
+
+  --backdrop: rgb(16 16 19 / var(--alpha));
+  --text: #f5f5f7;
+  --muted: rgb(235 235 245 / .55);
+  --faint: rgb(235 235 245 / .3);
+  --halo: rgb(0 0 0 / .85);
+  /* Under the grip and the handle: tight, so they stay crisp over a white page too. */
+  --glyph-shadow: drop-shadow(0 0 .6px rgb(0 0 0 / .9)) drop-shadow(0 .5px 1.5px rgb(0 0 0 / .45));
+  --glyph: rgb(255 255 255 / .62);
+  --rim: rgb(255 255 255 / calc(.04 + var(--alpha) * .1));
+  --hairline: rgb(255 255 255 / .09);
+  --chrome: rgb(24 24 27 / .94);
+  --control: rgb(255 255 255 / .08);
+  --control-hover: rgb(255 255 255 / .13);
+  --selected: rgb(255 255 255 / .16);
+  --accent: #4da3ff;
+  --danger: #ff6b61;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+
+body {
+  /* Everything on the page keeps inside the rounded corners, an editor's scrollbar included. */
+  clip-path: inset(0 round var(--radius));
+  display: flex;
+  flex-direction: column;
+  font: 400 12px/16px var(--font);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+
+/* The backdrop is a layer of its own: a background on body itself would pass to the page's canvas,
+   which is square whatever body's radius, and fill the corners. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--backdrop);
+  border-radius: var(--radius);
+  /* A hairline rim, so the edge holds over a dark page too. */
+  box-shadow: inset 0 0 0 1px var(--rim);
+}
+
+/* Over a web page this page is clear but for the Edit button, the grip and the bar. */
+body.web::before { display: none; }
+/* Editing over a web page, this page is only the bar, whose top meets the web page square. */
+body.web.editing { clip-path: inset(0 round 0 0 var(--radius) var(--radius)); }
+
+button, input, textarea { font: inherit; color: inherit; }
+button { border: 0; background: none; padding: 0; margin: 0; cursor: default; }
+svg { display: block; flex: none; }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid rgb(77 163 255 / .8); outline-offset: 1px; }
+
+/* ---------- notes ---------- */
+
+#view { flex: 1; min-height: 0; position: relative; }
+#view[hidden] { display: none; }
+
+#note, #editor {
+  font-size: var(--text-size);
+  line-height: 1.3;
+}
+
+#note {
+  position: absolute;
+  inset: 0;
+  padding: 14px 22px 28px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+  text-shadow: 0 0 3px var(--halo), 0 0 1px var(--halo);
+}
+
+#empty {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px 32px;
+  text-align: center;
+  font-size: 15px;
+  line-height: 20px;
+  color: var(--muted);
+  text-shadow: 0 0 3px var(--halo);
+  text-wrap: balance;
+}
+#empty[hidden] { display: none; }
+#empty.error { color: var(--danger); }
+
+#counter {
+  position: absolute;
+  right: 16px;
+  bottom: 8px;
+  /* Clear of the resize grip in the corner. */
+  margin-right: 8px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  text-shadow: 0 0 3px var(--halo);
+}
+
+/* The same type as the note it becomes, so nothing moves between the two. */
+#editor {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 14px 22px;
+  border: 0;
+  resize: none;
+  background: transparent;
+  caret-color: var(--accent);
+  text-shadow: 0 0 3px var(--halo);
+  scrollbar-width: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
+#editor[hidden] { display: none; }
+#editor::placeholder { color: var(--faint); }
+#editor:focus-visible { outline: none; }
+
+/* ---------- the Edit button (presenting) ---------- */
+
+/* Its box matches PROMPTER_EDIT in src/main/prompter.ts, the one spot that takes clicks while
+   presenting. Clear until the pointer is over the teleprompter. */
+#edit {
+  position: fixed;
+  top: 8px;
+  right: 8px;
+  width: 48px;
+  height: 24px;
+  border-radius: 7px;
+  background: rgb(30 30 33 / .86);
+  box-shadow: inset 0 0 0 .5px rgb(255 255 255 / .18), 0 1px 4px rgb(0 0 0 / .35);
+  font-weight: 500;
+  color: var(--text);
+  opacity: 0;
+  transition: opacity .2s ease .1s;
+}
+body.hover #edit { opacity: 1; transition-delay: 0s; }
+/* data-control stands in for :hover while presenting, when the page gets no mouse moves of its own. */
+#edit:hover, body[data-control="edit"] #edit { background: rgb(48 48 52 / .92); }
+#edit:active { background: rgb(60 60 64 / .95); }
+body.editing #edit { display: none; }
+
+/* ---------- the bar (editing) ---------- */
+
+/* Drags the window from anywhere that isn't a control, like a title bar. */
+#bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  /* Room on the right for the resize grip, which sits over the bar's corner. */
+  padding: 0 24px 0 8px;
+  background: var(--chrome);
+  border-top: .5px solid var(--hairline);
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+#bar[hidden] { display: none; }
+/* Over a web page the bar is all there is of this page. */
+body.web #bar { border-top: 0; box-shadow: inset 0 .5px 0 var(--hairline); }
+
+#source {
+  flex: none;
+  display: flex;
+  margin-right: auto;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--control);
+}
+#source button { height: 20px; padding: 0 9px; border-radius: 5px; color: var(--muted); }
+#source button:hover { color: var(--text); }
+#source button[aria-checked="true"] { background: var(--selected); color: var(--text); box-shadow: 0 1px 1px rgb(0 0 0 / .25); }
+
+#url-form { flex: 1 1 140px; min-width: 80px; display: flex; }
+#url-form[hidden] { display: none; }
+#url {
+  width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--control);
+  box-shadow: inset 0 0 0 .5px var(--hairline);
+  -webkit-user-select: text;
+  user-select: text;
+}
+#url::placeholder { color: var(--faint); }
+#url:focus { box-shadow: inset 0 0 0 1px var(--accent); }
+#url:focus-visible { outline: none; }
+#url[aria-invalid] { box-shadow: inset 0 0 0 1px var(--danger); }
+
+.slider { flex: 0 1 116px; min-width: 76px; display: flex; align-items: center; gap: 6px; color: var(--faint); }
+.slider[hidden] { display: none; }
+.slider svg { width: 12px; height: 12px; }
+.glyph { flex: none; width: 12px; text-align: center; font-size: 10px; line-height: 12px; font-weight: 500; }
+.glyph.large { font-size: 15px; }
+
+.slider input {
+  --fill: 50%;
+  flex: 1;
+  min-width: 0;
+  height: 16px;
+  margin: 0;
+  background: transparent;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.slider input::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(to right, rgb(255 255 255 / .62) var(--fill), rgb(255 255 255 / .14) var(--fill));
+}
+.slider input::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+  margin-top: -4.5px;
+  border-radius: 50%;
+  background: #f2f2f4;
+  box-shadow: 0 0 0 .5px rgb(0 0 0 / .4), 0 1px 2px rgb(0 0 0 / .4);
+  -webkit-appearance: none;
+  appearance: none;
+}
+.slider input:focus-visible { outline: none; }
+.slider input:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgb(77 163 255 / .6); }
+
+#done {
+  flex: none;
+  height: 24px;
+  padding: 0 12px;
+  border-radius: 6px;
+  background: var(--control);
+  box-shadow: inset 0 0 0 .5px var(--hairline);
+  font-weight: 500;
+}
+#done:hover { background: var(--control-hover); }
+
+/* ---------- the move handle (presenting) ---------- */
+
+/* At the middle of the bottom, clear of the tab bar the pointer brings down at the top: a grip of six
+   dots, which part a little on hover and close up while held. Its box, wider than the dots so it's
+   easy to catch, matches PROMPTER_MOVE in src/main/prompter.ts. While editing, the bar moves it. */
+#move {
+  position: fixed;
+  left: calc(50% - 20px);
+  bottom: 4px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 14px;
+  color: var(--glyph);
+  filter: var(--glyph-shadow);
+  cursor: grab;
+  opacity: 0;
+  transition: opacity .2s ease .1s, color .15s;
+}
+#move svg { width: 11.5px; height: 7.3px; overflow: visible; }
+#move circle { transition: transform .22s cubic-bezier(.3, .7, .35, 1.35); }
+body.hover #move { opacity: 1; transition-delay: 0s; }
+#move:hover, body[data-control="move"] #move, body.moving #move { color: #fff; }
+#move:hover circle, body[data-control="move"] #move circle { transform: translate(var(--dx), var(--dy)); }
+body.moving #move circle { transform: none; transition-duration: .08s; }
+body.editing #move { display: none; }
+/* The closed hand for as long as the handle is held, wherever the pointer is on the page. */
+body.moving, body.moving * { cursor: grabbing !important; }
+
+/* ---------- the resize grip (both) ---------- */
+
+/* In the window's bottom right corner, where a Mac window resizes. Its box matches PROMPTER_GRIP in
+   src/main/prompter.ts. Shows with the Edit button while presenting, and always while editing. The
+   shadow keeps it visible over any web page. */
+#resize {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--glyph);
+  filter: var(--glyph-shadow);
+  cursor: nwse-resize;
+  opacity: 0;
+  transition: opacity .2s ease .1s;
+}
+body.hover #resize, body.editing #resize { opacity: 1; transition-delay: 0s; }
+#resize:hover, body[data-control="resize"] #resize { color: #fff; }
+#resize svg { width: 12px; height: 12px; margin: 0 2px 2px 0; }

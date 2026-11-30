@@ -21,7 +21,7 @@ const LAYOUTS: readonly (readonly [TabLayout, string])[] = [
 const hidden = (accelerator: string, click: () => void): MenuItemConstructorOptions => ({ label: accelerator, accelerator, click, visible: false })
 
 export function buildMenu(ctx: Ctx): Menu {
-  const { tabs, reveal, win } = ctx
+  const { tabs, reveal, win, prompter } = ctx
   const withActive = (fn: (wc: WebContents) => void) => () => {
     const t = tabs.active
     if (t) fn(t.wc)
@@ -121,6 +121,11 @@ export function buildMenu(ctx: Ctx): Menu {
         { label: 'Hard Reload', accelerator: 'CmdOrCtrl+Shift+R', click: withActive((wc) => wc.reloadIgnoringCache()) },
         { type: 'separator' },
         { label: 'Pin Tab Bar', type: 'checkbox', checked: ctx.bar.pinned, accelerator: 'CmdOrCtrl+Shift+B', click: () => reveal.setPinned(!ctx.bar.pinned) },
+        { type: 'separator' },
+        { label: 'Show Teleprompter', type: 'checkbox', checked: prompter.shown, accelerator: 'CmdOrCtrl+Shift+P', click: () => prompter.toggle() },
+        { label: 'Edit Teleprompter…', click: () => prompter.edit() },
+        { label: 'Next Note', accelerator: 'Alt+CmdOrCtrl+Down', enabled: prompter.shown, click: () => prompter.step(1) },
+        { label: 'Previous Note', accelerator: 'Alt+CmdOrCtrl+Up', enabled: prompter.shown, click: () => prompter.step(-1) },
         { type: 'separator' },
         ...LAYOUTS.map<MenuItemConstructorOptions>(([layout, label]) => ({
           label,

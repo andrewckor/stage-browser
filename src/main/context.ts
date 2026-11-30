@@ -2,6 +2,7 @@ import type { BaseWindow, Rectangle, Session } from 'electron'
 import type { ElectronChromeExtensions } from 'electron-chrome-extensions'
 import type { Overlay, StageState, TabLayout } from '../shared/contract'
 import type { Reveal } from './reveal'
+import type { Prompter } from './prompter'
 import type { Prefs } from './store'
 import type { Tabs } from './tabs'
 import type { UiWindow } from './ui-window'
@@ -26,6 +27,7 @@ export interface Ctx {
   readonly bar: BarFlags
   readonly prefs: Prefs
   readonly updates: Updates
+  readonly prompter: Prompter
   overlay: Overlay | null
   popupOpen: boolean
   quitting: boolean

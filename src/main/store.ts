@@ -1,7 +1,7 @@
 import { app, type Rectangle } from 'electron'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { TAB_LAYOUTS, type TabLayout } from '../shared/contract'
+import { TAB_LAYOUTS, type PrompterSource, type TabLayout } from '../shared/contract'
 
 export interface Prefs {
   checkForUpdates: boolean
@@ -14,6 +14,16 @@ export interface SavedSession {
   active: number
   pinned: boolean
   bounds?: Rectangle | undefined
+}
+
+// The teleprompter's settings and notes. Its bounds are relative to the page window's content area.
+export interface PrompterPrefs {
+  source: PrompterSource
+  notes: string
+  url: string
+  opacity: number
+  textSize: number
+  bounds: Rectangle | null
 }
 
 export interface HistoryEntry {
@@ -51,6 +61,8 @@ export function readPrefs(): Prefs {
   return { hideExtensionIcons: false, ...saved, checkForUpdates: saved.checkForUpdates !== false, tabLayout }
 }
 export const writePrefs = (prefs: Prefs) => writeJson('prefs.json', prefs)
+export const readPrompter = (): Partial<PrompterPrefs> => readJson<Partial<PrompterPrefs>>('prompter.json', {})
+export const writePrompter = (prefs: PrompterPrefs) => writeJson('prompter.json', prefs)
 export const readSession = (): Partial<SavedSession> => readJson<Partial<SavedSession>>('session.json', {})
 export const writeSession = (session: SavedSession) => writeJson('session.json', session)
 

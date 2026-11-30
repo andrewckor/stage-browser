@@ -56,6 +56,7 @@ Each address becomes a tab. `--size` fixes the window at 16:9, so nothing reflow
 - **Tabs on the side.** **View → Tabs on Left** or **Tabs on Right** moves them into a vertical sidebar that reveals when you touch that edge. **Tabs on Top** brings the capsule back.
 - **Extensions.** Add the ones you use from the Chrome Web Store, with **Extensions → Add Extension from This Page**. Their icons sit in the tab bar.
 - **Terminal start.** `stage <url>` opens the page and hands your prompt back. Run it again and the page joins the open window. No app bundle to sign.
+- **Teleprompter.** <kbd>⇧⌘P</kbd> puts your speaker notes over the page, where you can read them and the audience can't see them. It starts with a few notes that show you around. Notes are split at lines of `---`, and you set the opacity and text size yourself. Or load your own slide app's presenter view in it instead. Point at it to move it by the handle at the bottom or resize it from its bottom right corner, or click **Edit** (or choose **View → Edit Teleprompter…**) to write the notes.
 - **Share sizes.** Window presets at 1280×720, 1440×900, 1600×900 and 1920×1080. Zoom with <kbd>⌘=</kbd> and <kbd>⌘-</kbd> so the back row can read.
 - **Escape hatch.** <kbd>⇧⌘O</kbd> opens the current page in Google Chrome. Zoom and Slack links open in their own apps.
 
@@ -102,6 +103,9 @@ From the terminal, `stage` prints one line when an update is waiting.
 | <kbd>⌘R</kbd> / <kbd>⇧⌘R</kbd> | Reload / hard reload |
 | <kbd>⌘=</kbd> / <kbd>⌘-</kbd> / <kbd>⌘0</kbd> | Zoom in / out / reset |
 | <kbd>⇧⌘B</kbd> | Pin or unpin the tab bar (or sidebar) |
+| <kbd>⇧⌘P</kbd> | Show or hide the teleprompter |
+| <kbd>→</kbd> / <kbd>←</kbd> | Next / previous note, while the teleprompter is showing (outside text fields) |
+| <kbd>⌥⌘↓</kbd> / <kbd>⌥⌘↑</kbd> | Next / previous note, anywhere |
 | <kbd>⌃⌘F</kbd> | Full screen |
 | <kbd>⇧⌘O</kbd> | Open the page in Google Chrome |
 | <kbd>⌥⌘I</kbd> | Developer tools |

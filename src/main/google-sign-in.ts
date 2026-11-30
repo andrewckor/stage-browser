@@ -12,6 +12,7 @@ import { join } from 'node:path'
 
 const SIGN_IN_HOST = 'accounts.google.com'
 const UA_CHANNEL = 'stage:google-sign-in-ua'
+let answering = false
 
 // Firefox ships a release every four weeks. Claim the one before the current release, so the
 // version stays believable as time passes without ever naming a release that doesn't exist yet.
@@ -44,8 +45,12 @@ export function setupGoogleSignIn(session: Session): void {
     callback({ requestHeaders: headers })
   })
 
-  ipcMain.on(UA_CHANNEL, (e) => {
-    e.returnValue = firefox
-  })
+  // One answer for every session that uses it: the tabs, and the teleprompter's web page.
+  if (!answering) {
+    answering = true
+    ipcMain.on(UA_CHANNEL, (e) => {
+      e.returnValue = firefox
+    })
+  }
   session.registerPreloadScript({ id: 'stage-google-sign-in', type: 'frame', filePath: join(__dirname, '..', 'preload', 'google-sign-in.js') })
 }
