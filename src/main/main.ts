@@ -221,6 +221,16 @@ class Stage implements Ctx {
     this.rebuildMenu()
   }
 
+  // For demos of Stage itself. Never saved, so a launch always starts hidden from shares.
+  visibleToShares = false
+
+  setVisibleToShares(visible: boolean): void {
+    this.visibleToShares = visible
+    this.ui.setVisibleToShares(visible)
+    this.prompter.setVisibleToShares(visible)
+    this.rebuildMenu()
+  }
+
   setTabLayout(layout: TabLayout): void {
     if (this.prefs.tabLayout !== layout) {
       this.prefs.tabLayout = layout
