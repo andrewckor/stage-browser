@@ -1,5 +1,5 @@
-// A fake window.stage for previewing the UI in a plain browser. app.js loads it only when
-// window.stage is undefined, which never happens inside Electron.
+// A fake window.stage for previewing the UI in a plain browser. scripts/ui-preview.mts loads it
+// ahead of app.js; Stage itself never does, and the package leaves it out.
 //
 // URL params:
 //   scene     bar | single | many | loading | pinned | omnibox | omnibox-edit | newtab | update-available
@@ -181,13 +181,7 @@
 
   const looksLikeUrl = (v: string): boolean => !/\s/.test(v) && (/^[a-z]+:\/\//i.test(v) || /^[^\s/]+\.[a-z]{2,}(\/|$)/i.test(v))
   const normalize = (v: string): string => (/^[a-z]+:\/\//i.test(v) ? v : `https://${v}`)
-  const hostOf = (u: string): string => {
-    try {
-      return new URL(u).hostname.replace(/^www\./, '')
-    } catch {
-      return u
-    }
-  }
+  const hostOf = (u: string): string => URL.parse(u)?.hostname.replace(/^www\./, '') ?? u
 
   const makeSuggestions = (raw: string): Suggestion[] => {
     const q = raw.trim()

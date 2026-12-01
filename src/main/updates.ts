@@ -1,20 +1,21 @@
 // Finds out about new versions and drives the helper that installs one (src/update/helper.ts).
 // Someone may always be watching the screen: nothing here shows the bar, opens a popover, makes a
 // sound or restarts Stage without the person asking.
-import { app, clipboard, powerMonitor, session, type Session } from 'electron'
+import { clipboard, powerMonitor, session, type Session } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { UpdateState, UpdateStatus, UpdateStep } from '../shared/contract'
-import { UpdateError } from '../update/common'
+import { UpdateError, readCapped } from '../update/common'
 import type { HelperMessage } from '../update/helper'
 import { canUpdateItself, detectInstall, type Install } from '../update/install'
 import { recordNewest } from '../update/newest'
 import { UPDATE_HOSTS, networkEnv, withAdded } from '../update/network'
 import { automaticChecks } from '../update/notice'
-import { DIST_TAGS_URL, TAGS_MAX_BYTES, USER_AGENT, parseLatest, readCapped } from '../update/registry'
+import { DIST_TAGS_URL, TAGS_MAX_BYTES, USER_AGENT, parseLatest } from '../update/registry'
 import { afterSighting, availableVersion, isDue, readCheck, saveCheck } from '../update/state'
 import type { Ctx } from './context'
+import { schedule } from './schedule'
 
 const FIRST_CHECK_MS = 30_000
 const LOOK_EVERY_MS = 10 * 60 * 1000
@@ -90,14 +91,7 @@ export class Updates {
       this.setAvailable(availableVersion(saved, version))
       if (isDue(saved, version, Date.now()) && powerMonitor.getSystemIdleState(IDLE_SECONDS) === 'active') void this.check(false)
     }
-    const first = setTimeout(look, FIRST_CHECK_MS)
-    const every = setInterval(look, LOOK_EVERY_MS)
-    app.on('did-become-active', look)
-    this.stopTimers = () => {
-      clearTimeout(first)
-      clearInterval(every)
-      app.off('did-become-active', look)
-    }
+    this.stopTimers = schedule(look, FIRST_CHECK_MS, LOOK_EVERY_MS)
   }
 
   stop(): void {

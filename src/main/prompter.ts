@@ -1,9 +1,12 @@
-import { BaseWindow, WebContentsView, ipcMain, screen, session, type Cookie, type CookiesSetDetails, type IpcMainEvent, type IpcMainInvokeEvent, type Rectangle, type Session, type WebContents } from 'electron'
-import { setupGoogleSignIn } from './google-sign-in'
+import { WebContentsView, screen, session, type BaseWindow, type Cookie, type CookiesSetDetails, type Rectangle, type Session, type WebContents } from 'electron'
 import { join } from 'node:path'
+import { setupGoogleSignIn } from './google-sign-in'
+import { serve } from './ipc'
 import { prompterChannel, type PrompterCommands, type PrompterControl, type PrompterDrag, type PrompterQueries, type PrompterSource, type PrompterState } from '../shared/contract'
 import { readPrompter, writePrompter, type PrompterPrefs } from './store'
 import type { UiWindow } from './ui-window'
+import { isWebUrl } from './url'
+import { CursorDrag, childView, childWindow, followParent } from './window'
 
 // The bar along the bottom while editing. Over a web page, the teleprompter's own page is cut to this.
 export const PROMPTER_BAR = 40
@@ -32,8 +35,6 @@ export const PROMPTER_TEXT = { min: 16, max: 96 } as const
 const NOTES_MAX = 100_000
 const URL_MAX = 2048
 const SAVE_MS = 500
-const DRAG_TICK_MS = 8
-const DRAG_MAX_MS = 60_000
 // The notes it starts with, a short tour of itself. Once the person clears or rewrites them,
 // what they wrote is kept instead, empty included.
 export const PROMPTER_WELCOME = [
@@ -53,26 +54,13 @@ type Queries = { [K in keyof PrompterQueries]: (...args: PrompterQueries[K]['arg
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const within = (p: Electron.Point, r: Rectangle) => p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height
-const isWeb = (url: string) => {
-  try {
-    const { protocol } = new URL(url)
-    return protocol === 'https:' || protocol === 'http:'
-  } catch {
-    return false
-  }
-}
 
 /** The address typed for the teleprompter's web page, as a URL it may load: http or https, with a host and no credentials. */
 export function prompterUrl(input: string): string | null {
   const text = input.trim()
   if (!text || text.length > URL_MAX) return null
-  let u: URL
-  try {
-    u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : 'https://' + text)
-  } catch {
-    return null
-  }
-  if ((u.protocol !== 'https:' && u.protocol !== 'http:') || !u.hostname || u.username || u.password) return null
+  const u = URL.parse(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : 'https://' + text)
+  if (!u || (u.protocol !== 'https:' && u.protocol !== 'http:') || !u.hostname || u.username || u.password) return null
   return u.href
 }
 
@@ -101,7 +89,7 @@ function readPrefs(): PrompterPrefs {
 function lockDown(wc: WebContents, web: boolean): void {
   wc.setWindowOpenHandler(() => ({ action: 'deny' }))
   const guard = (e: Electron.Event, url: string) => {
-    if (!web || !isWeb(url)) e.preventDefault()
+    if (!web || !isWebUrl(url)) e.preventDefault()
   }
   wc.on('will-navigate', guard)
   wc.on('will-redirect', guard)
@@ -154,7 +142,7 @@ export class Prompter {
   private error: string | null = null
   private loaded = false
   private webLoaded = ''
-  private dragTimer: ReturnType<typeof setInterval> | undefined
+  private readonly drag = new CursorDrag()
   private dragOption = false
   private saveTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -163,43 +151,11 @@ export class Prompter {
     this.ui = ui
     this.tabSession = options.session
     this.onChange = options.onChange
-    this.win = new BaseWindow({
-      parent,
-      show: false,
-      frame: false,
-      transparent: true,
-      backgroundColor: '#00000000',
-      hasShadow: false,
-      roundedCorners: false,
-      resizable: false,
-      movable: false,
-      minimizable: false,
-      maximizable: false,
-      fullscreenable: false,
-      skipTaskbar: true,
-      focusable: false,
-      // It can't take focus while presenting, so a click on the Edit button is always a first click.
-      acceptFirstMouse: true,
-    })
-    this.win.excludedFromShownWindowsMenu = true
-    this.win.setContentProtection(true)
+    // It can't take focus while presenting, so a click on the Edit button is always a first click.
+    this.win = childWindow(parent, { acceptFirstMouse: true })
     this.win.setIgnoreMouseEvents(true)
-
-    this.notes = new WebContentsView({
-      webPreferences: {
-        session: session.fromPartition('stage-prompter'),
-        preload: join(__dirname, '..', 'preload', 'prompter-preload.js'),
-        contextIsolation: true,
-        sandbox: true,
-        nodeIntegration: false,
-      },
-    })
-    this.notes.setBackgroundColor('#00000000')
-    this.win.contentView.addChildView(this.notes)
+    this.notes = childView(this.win, { session: session.fromPartition('stage-prompter'), preload: join(__dirname, '..', 'preload', 'prompter-preload.js'), sandbox: true })
     const wc = this.notes.webContents
-    // Turning content protection off and on again can leave macOS reporting this window as
-    // covered, which pauses its animations and stops Next's smooth scroll partway.
-    wc.setBackgroundThrottling(false)
     lockDown(wc, false)
     wc.on('did-finish-load', () => {
       // A new page starts with no Edit button showing.
@@ -211,18 +167,7 @@ export class Prompter {
       this.loaded = false
     })
     this.setupIpc()
-
-    const sync = () => this.sync()
-    parent
-      .on('move', sync)
-      .on('resize', sync)
-      .on('show', sync)
-      .on('hide', sync)
-      .on('minimize', sync)
-      .on('restore', sync)
-      .on('enter-full-screen', sync)
-      .on('leave-full-screen', sync)
-      .once('closed', () => this.destroy())
+    followParent(parent, () => this.sync(), () => this.destroy())
   }
 
   get shown(): boolean {
@@ -391,7 +336,6 @@ export class Prompter {
   }
 
   private setupIpc(): void {
-    const fromPage = (e: IpcMainEvent | IpcMainInvokeEvent) => e.sender === this.notes.webContents
     const queries: Queries = {
       getState: () => this.state(),
     }
@@ -417,47 +361,28 @@ export class Prompter {
       edit: () => this.edit(),
       done: () => this.setEditing(false),
     }
-    for (const name of Object.keys(queries) as (keyof Queries)[]) {
-      const fn = queries[name] as (...args: unknown[]) => unknown
-      ipcMain.handle(prompterChannel(name), (e, ...args: unknown[]) => (fromPage(e) ? fn(...args) : null))
-    }
-    for (const name of Object.keys(commands) as (keyof Commands)[]) {
-      const fn = commands[name] as (...args: unknown[]) => void
-      ipcMain.on(prompterChannel(name), (e, ...args: unknown[]) => {
-        if (fromPage(e) && this.live) fn(...args)
-      })
-    }
+    serve(prompterChannel, (e) => e.sender === this.notes.webContents && this.live, queries, commands)
   }
 
   // Moves or resizes it with the cursor while the handle, the bar or the grip holds the mouse down,
-  // the way the tab bar drags the page window. Stops after DRAG_MAX_MS in case the mouse-up is lost.
-  // With Option held, a resize grows or shrinks it on both sides, keeping its centre.
+  // the way the tab bar drags the page window. With Option held, a resize grows or shrinks it on both
+  // sides, keeping its centre.
   private startDrag(kind: PrompterDrag): void {
-    if (this.dragTimer || !this.live || (kind !== 'move' && kind !== 'resize')) return
+    if (this.drag.active || !this.live || (kind !== 'move' && kind !== 'resize')) return
     const r0 = this.bounds()
-    const p0 = screen.getCursorScreenPoint()
-    const started = Date.now()
-    let last = ''
-    this.dragTimer = setInterval(() => {
-      if (Date.now() - started > DRAG_MAX_MS || !this.live) return this.endDrag()
-      const p = screen.getCursorScreenPoint()
-      const dx = p.x - p0.x
-      const dy = p.y - p0.y
-      const centred = kind === 'resize' && this.dragOption
-      const key = `${dx},${dy},${centred}`
-      if (key === last) return
-      last = key
+    const centred = () => kind === 'resize' && this.dragOption
+    const move = (dx: number, dy: number) => {
       if (kind === 'move') return this.setBounds({ ...r0, x: r0.x + dx, y: r0.y + dy })
-      if (!centred) return this.setBounds({ ...r0, width: r0.width + dx, height: r0.height + dy })
+      if (!centred()) return this.setBounds({ ...r0, width: r0.width + dx, height: r0.height + dy })
       const width = Math.max(r0.width + 2 * dx, PROMPTER_MIN.width)
       const height = Math.max(r0.height + 2 * dy, PROMPTER_MIN.height)
       this.setBounds({ x: Math.round(r0.x + (r0.width - width) / 2), y: Math.round(r0.y + (r0.height - height) / 2), width, height })
-    }, DRAG_TICK_MS)
+    }
+    this.drag.start(move, () => this.live, centred)
   }
 
   private endDrag(): void {
-    clearInterval(this.dragTimer)
-    this.dragTimer = undefined
+    this.drag.end()
     this.dragOption = false
   }
 
@@ -478,7 +403,7 @@ export class Prompter {
   private lookAtPointer(): void {
     if (!this.live || !this.win.isVisible() || this.editing) return this.watchPointer()
     // A drag keeps the clicks until its mouse-up, wherever the pointer gets ahead of the window.
-    if (this.dragTimer) return
+    if (this.drag.active) return
     const p = screen.getCursorScreenPoint()
     const b = this.win.getBounds()
     const { width, height, inset } = PROMPTER_EDIT

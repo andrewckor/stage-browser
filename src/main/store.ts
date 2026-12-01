@@ -1,7 +1,8 @@
 import { app, type Rectangle } from 'electron'
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { TAB_LAYOUTS, type PrompterSource, type TabLayout } from '../shared/contract'
+import { writeObject } from '../update/common'
 
 export interface Prefs {
   checkForUpdates: boolean
@@ -43,12 +44,9 @@ function readJson<T>(name: string, fallback: T): T {
   }
 }
 
-function writeJson(name: string, data: unknown): void {
+function writeJson(name: string, data: object): void {
   try {
-    mkdirSync(app.getPath('userData'), { recursive: true })
-    const tmp = file(name) + '.tmp'
-    writeFileSync(tmp, JSON.stringify(data))
-    renameSync(tmp, file(name))
+    writeObject(file(name), data)
   } catch (e) {
     console.error('[stage] write failed', name, e)
   }

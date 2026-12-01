@@ -99,7 +99,7 @@ From the terminal, `stage` prints one line when an update is waiting.
 | <kbd>⌘L</kbd> | Go to an address or search |
 | <kbd>⌘W</kbd> / <kbd>⇧⌘T</kbd> | Close a tab / reopen it |
 | <kbd>⌘1</kbd> … <kbd>⌘9</kbd> | Jump to a tab (<kbd>⌘9</kbd> is the last) |
-| <kbd>⌃Tab</kbd>, <kbd>⇧⌘]</kbd> / <kbd>⇧⌘[</kbd> | Next / previous tab |
+| <kbd>⌃Tab</kbd> / <kbd>⌃⇧Tab</kbd>, <kbd>⇧⌘]</kbd> / <kbd>⇧⌘[</kbd>, <kbd>⌥⌘→</kbd> / <kbd>⌥⌘←</kbd> | Next / previous tab |
 | <kbd>⌘[</kbd> / <kbd>⌘]</kbd> | Back / forward |
 | <kbd>⌘R</kbd> / <kbd>⇧⌘R</kbd> | Reload / hard reload |
 | <kbd>⌘=</kbd> / <kbd>⌘-</kbd> / <kbd>⌘0</kbd> | Zoom in / out / reset |

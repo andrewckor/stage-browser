@@ -21,10 +21,10 @@ import { suggest } from './suggest'
 import { NEWTAB_FILE, type Tab } from './tabs'
 import { resolveInput } from './url'
 import { lockUpdates } from '../update/apply'
-import { NAME, launcherOf, updatesDir } from '../update/common'
+import { NAME, launcherOf, readCapped, updatesDir } from '../update/common'
 import { detectInstall, type InstallKind } from '../update/install'
 import { unpack } from '../update/package'
-import { parseLatest, readCapped } from '../update/registry'
+import { parseLatest } from '../update/registry'
 import { CONFIRM_AFTER_MS, afterSighting, availableVersion, isDue, type CheckState } from '../update/state'
 import { verifyProvenance } from '../update/verify'
 import { isNewer, isStable } from '../update/version'
@@ -753,6 +753,33 @@ export async function run(ctx: Ctx): Promise<void> {
   const cursorAt = (p: { x: number; y: number } | null) => {
     screen.getCursorScreenPoint = p ? () => p : realCursor
   }
+
+  await check('dragging the bar moves the page window with the cursor, and the mouse-up stops it', async () => {
+    const page = ctx.win
+    const [x0 = 0, y0 = 0] = page.getPosition()
+    const c = page.getContentBounds()
+    const from = { x: c.x + 200, y: c.y + 300 }
+    const at = (dx: number, dy: number) => {
+      const [x, y] = page.getPosition()
+      return x === x0 + dx && y === y0 + dy
+    }
+    try {
+      cursorAt(from)
+      ctx.drag.start()
+      const active = ctx.drag.active
+      cursorAt({ x: from.x + 40, y: from.y + 20 })
+      const moved = await waitFor(() => at(40, 20), 2000).catch(() => false)
+      ctx.drag.end()
+      cursorAt({ x: from.x + 120, y: from.y + 60 })
+      await sleep(100)
+      const stopped = at(40, 20) && !ctx.drag.active
+      return { pass: active && moved && stopped, detail: JSON.stringify({ x0, y0, active, moved, stopped, after: page.getPosition() }) }
+    } finally {
+      ctx.drag.end()
+      cursorAt(null)
+      page.setPosition(x0, y0)
+    }
+  })
 
   // --- Teleprompter. ---
   const prompter = ctx.prompter

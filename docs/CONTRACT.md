@@ -7,7 +7,7 @@ This file is the contract between the **main process** (`src/main/`, `src/preloa
 ## Layout
 
 ```
-src/shared/contract.ts      the typed interface below, imported by main, preload and UI
+src/shared/contract.ts      the typed interface (StageApi, StageState), imported by main, preload and UI
 src/main/main.ts            entry: app lifecycle, window, wiring
 src/main/*.ts               tabs, extensions, menu, persistence, url resolution (main side owns the split)
 src/main/updates.ts         the app's side of updates (see "Updates")
@@ -20,10 +20,10 @@ src/ui/index.html           the UI window: tab bar, traffic lights, omnibox
 src/ui/styles.css
 src/ui/app.ts
 src/ui/prompter.html        the teleprompter's own page: notes, the Edit button, the move handle, the resize grip and the bar (+ prompter.css, prompter.ts)
-src/ui/mock.ts              fake window.stage so the UI renders in a plain browser (preview/screenshots)
+src/ui/mock.ts              fake window.stage so the UI renders in a plain browser; only ui-preview loads it
 src/ui/newtab.html          the page a new, empty tab shows (self-contained, no window.stage)
 src/bin/stage.ts            terminal launcher, the npm `bin` (see "Terminal launch")
-scripts/ui-preview.mts      screenshots the UI in mock mode with headless Chrome
+scripts/ui-preview.mts      adds mock.js to a copy of index.html and screenshots it with headless Chrome
 scripts/install-cli.sh      symlinks dist/bin/stage.js into ~/.local/bin
 ```
 
@@ -63,8 +63,10 @@ Relative to the page window's content area (`W × H`), at the same screen origin
 | bar visible, no overlay, not pinned | `{ x: 0, y: 0, width: W, height: BAR_HEIGHT + 20 }`: the extra 20 px is transparent room for the capsule's shadow, and the mouse goes through it to the page |
 | bar visible, pinned | `{ x: 0, y: 0, width: W, height: BAR_HEIGHT }`: the bar floats over the top of the page, with a shadow that fits in the strip |
 | overlay open (omnibox, update) | full content area `{ 0, 0, W, H }`, focusable and focused |
+| sidebar visible, not pinned | full height, `SIDEBAR_WIDTH + 20` wide, against the left or right edge: the shadow room is on the page side |
+| sidebar visible, pinned | full height, `SIDEBAR_WIDTH` wide, against that edge |
 
-`BAR_HEIGHT` is **52** px and is sent in the state (`barHeight`). The UI lays the bar out inside that strip.
+`BAR_HEIGHT` is **52** px and is sent in the state (`barHeight`). The UI lays the bar out inside that strip. With Tabs on Left or Right, the tabs are a vertical sidebar instead, `SIDEBAR_WIDTH` (**248** px) wide and sent as `sidebarWidth`. Tab views still fill the whole content area, so a pinned sidebar lies over the page.
 
 ### Mouse and keyboard
 
@@ -74,8 +76,8 @@ Relative to the page window's content area (`W × H`), at the same screen origin
 
 ### Showing and hiding
 
-- Main polls the cursor (~60 ms). When the window is visible, one of Stage's windows has focus, and the cursor is inside the window horizontally and within **6 px** of the top of the content area, the bar is revealed. The focus check matters because the poll sees the cursor over other apps too, and showing the UI window would bring Stage in front of them.
-- The bar hides once the cursor has been below `BAR_HEIGHT + 24` px for **350 ms**, unless: the bar is pinned, an overlay is open, the UI reports hover (`setBarHover(true)`), or an extension popup is open.
+- Main polls the cursor (~60 ms). When the window is visible, one of Stage's windows has focus, and the cursor is inside the window horizontally and within **6 px** of the top of the content area, the bar is revealed. A sidebar works the same way from its own edge. The focus check matters because the poll sees the cursor over other apps too, and showing the UI window would bring Stage in front of them.
+- The bar hides once the cursor has been below `BAR_HEIGHT + 24` px (a sidebar: beyond `SIDEBAR_WIDTH + 24` px) for **350 ms**, unless: the bar is pinned, an overlay is open, the UI reports hover (`setBarHover(true)`), or an extension popup is open.
 - Reveal order: main pushes `bar.visible = true`, then shows the UI window. The UI animates in.
 - Hide order: main pushes `bar.visible = false`; the UI plays its exit animation (≤ 160 ms); main hides the UI window 180 ms later if the bar is still hidden.
 - Traffic lights: the UI draws close, minimize and green buttons (12 px, `#ff5f57` / `#febc2e` / `#28c840`, glyphs on hover) in the leftmost **84 px** of the strip, and they show and hide with the bar. They call `windowAction`: `close`, `minimize` (disabled in full screen), `fullscreen` for green, `zoom` for Option-green.
@@ -95,93 +97,15 @@ Relative to the page window's content area (`W × H`), at the same screen origin
 
 ## `window.stage` (exposed by the preload)
 
-All methods are fire-and-forget unless they return a Promise. The source of truth is `StageApi` in `src/shared/contract.ts`; this sketch mirrors it.
+The interface is `StageApi` in `src/shared/contract.ts`, and the state it pushes is `StageState`. Methods are fire-and-forget unless they return a Promise. What the types don't say:
 
-```ts
-type Tab = {
-  id: number            // stable tab id (the tab's webContents id)
-  title: string
-  url: string           // '' for the new-tab page
-  favicon: string | null
-  loading: boolean
-  audible: boolean
-  muted: boolean
-}
-
-type State = {
-  tabs: Tab[]                    // display order
-  activeTabId: number | null
-  canGoBack: boolean             // for the active tab
-  canGoForward: boolean
-  zoomFactor: number             // active tab, 1 = 100%
-  bar: { visible: boolean; pinned: boolean }
-  hideExtensionIcons: boolean    // Extensions menu → Hide Icons in Tab Bar (saved in prefs.json)
-  extensionActions: number       // installed extensions with a toolbar button; 0 hides the divider
-  overlay: null                  // nonce changes on every open
-    | { type: 'omnibox'; mode: 'new' | 'edit'; initial: string; nonce: number }
-    | { type: 'update'; nonce: number }
-  update: {
-    current: string
-    available: string | null     // shows the Update button
-    status: 'idle' | 'checking' | 'current' | 'working' | 'ready' | 'restarting' | 'error'
-    step: null | 'download' | 'verify' | 'prepare' | 'runtime'
-    percent: number | null       // null: indeterminate
-    message: string | null
-    warnings: string[]           // with 'ready': what a restart would end; empty means nothing seen
-    canInstall: boolean          // false: only the command updates this install
-    command: string
-  }
-  barHeight: number              // 52
-  fullscreen: boolean
-}
-
-type Suggestion = {
-  kind: 'url' | 'search' | 'tab' | 'history'
-  title: string
-  url: string                    // for 'search', the search URL
-  tabId?: number                 // for 'tab'
-  favicon?: string | null
-}
-
-interface Stage {
-  getState(): Promise<State>
-  onState(cb: (s: State) => void): () => void   // returns unsubscribe; fires on every change
-
-  // tabs
-  activateTab(id: number): void
-  closeTab(id: number): void
-  moveTab(id: number, toIndex: number): void    // drag-to-reorder
-  showTabMenu(id: number): void                 // native context menu (reload, duplicate, close others, ...)
-
-  // omnibox
-  openOmnibox(mode: 'new' | 'edit'): void       // '+' button uses 'new'
-  closeOverlay(): void                          // Esc / backdrop click
-  suggest(query: string): Promise<Suggestion[]> // max 8, best first
-  submitOmnibox(input: string, opts: { newTab: boolean }): void
-    // main resolves URL vs search, navigates (or opens a tab), closes the overlay, refocuses the page
-    // for a 'tab' suggestion the UI calls activateTab(tabId) + closeOverlay() instead
-
-  // navigation (active tab)
-  back(): void
-  forward(): void
-  reload(): void
-
-  // bar
-  setBarHover(hovering: boolean): void          // mouseenter/mouseleave on the bar itself
-  passClick(x: number, y: number, button: number, clickCount: number): void
-    // a pointerdown in the transparent band below the strip: main hides the bar at once and
-    // sends the click to the active tab at the same window coordinates
-  startWindowDrag(): void                       // pointerdown on the strip background
-  endWindowDrag(): void
-  windowAction(action: 'close' | 'minimize' | 'zoom' | 'fullscreen' | 'double-click'): void
-
-  // updates: none takes an argument, so the UI can't choose a version, command or path
-  openUpdate(): void                            // the Update button
-  installUpdate(): void                         // ignored unless the update overlay is open
-  cancelUpdate(): void                          // until Stage starts to restart
-  copyUpdateCommand(): void
-}
-```
+- `onState` fires on every change and returns its unsubscribe. `tabs` is in display order. A tab's `id` is its webContents id, and its `url` is `''` on the new-tab page.
+- `overlay.nonce` changes on every open.
+- `tabLayout` is `top`, `left` or `right` (View → Tabs on Top, Left or Right, saved in `prefs.json`). `sidebarWidth` is the sidebar's strip, 248 px with its gutters, sent like `barHeight`.
+- `hideExtensionIcons` is Extensions → Hide Icons in Tab Bar, saved in `prefs.json`. `extensionActions` counts installed extensions with a toolbar button; 0 hides the divider.
+- `suggest` returns at most 8, best first. Picking a `tab` suggestion calls `activateTab(tabId)` and `closeOverlay()` instead of `submitOmnibox`, which has main tell a URL from a search, navigate or open a tab, close the overlay and focus the page again.
+- `passClick` is a pointerdown in the transparent room beside the strip: main hides the bar at once and sends the click to the active tab at the same window coordinates. `startWindowDrag` and `endWindowDrag` are under "Showing and hiding" above.
+- The update methods take no argument, so the UI can't choose a version, command or path. `installUpdate` is ignored unless the update overlay is open, and `cancelUpdate` works until Stage starts to restart. In `update`, a null `percent` is indeterminate, `warnings` (with `ready`) lists what a restart would end, and `canInstall: false` means only the command updates this install.
 
 ### Omnibox behavior
 
@@ -223,17 +147,7 @@ npm run cli:install && stage                # from a clone of this repo
 - `npm run cli:install` (`scripts/install-cli.sh`) runs `npm install` if `node_modules` is missing, builds, then symlinks `dist/bin/stage.js` to `~/.local/bin/stage`. The launcher must resolve its real path through that symlink.
 - **One profile for every install path.** Main sets `app.setName('Stage')` and `app.setPath('userData', <appData>/Stage)` before `ready`. A clone, a global install, and an npx run then share the same cookies, logins, session, and installed extensions.
 
-```
-stage                        open Stage (restores the last session)
-stage <url|domain|words> …   open each argument as a tab; bare words become a Google search
-stage --size 1280x720 …      set the window's content size (for a consistent share)
-stage --pin                  start with the tab bar pinned
-stage --fresh                skip the saved session
-stage --fg                   run in the foreground with logs in the terminal
-stage update                 update Stage, then reopen it with the same tabs (only as the sole argument)
-stage --restart              restart the open Stage into this installed version (takes no other argument)
-stage --help | --version
-```
+The commands are listed in README.md, "The command line", and in `stage --help`. `stage update` works only as the sole argument, and `stage --restart` takes no other.
 
 - A single-instance lock means a second `stage …` call hands its parsed arguments to the running window as the lock's additional data (argv is the fallback for older launchers) and brings it to the front instead of starting another copy.
 - macOS takes the menu-bar app name, Dock label and icon from the app bundle, so the launcher runs a renamed copy of Electron's bundle: `~/Library/Application Support/Stage/Runtime/electron-<version>-r<n>/Stage.app`. It's an APFS clone with `CFBundleName`/`CFBundleDisplayName` set to Stage, `CFBundleIdentifier` set to `app.stage.browser`, `build/icon.icns` as its icon, re-signed ad-hoc. It's rebuilt when the Electron version or `RUNTIME_REVISION` in `src/bin/stage.ts` changes. Other runtimes are removed at launch unless a process is running from them or `STAGE_KEEP_RUNTIMES` is set. `STAGE_PLAIN_ELECTRON=1` skips it.
@@ -317,6 +231,8 @@ An updater drives the launcher of a version that may be much newer than itself, 
 | `STAGE_NODE` | the person's Node version, `vX.Y.Z`, set by the launcher for the app and passed on to the helper |
 | `STAGE_ADDED_ENV` | comma-separated names the updater added to the environment. A launcher removes them before starting Stage |
 | `STAGE_HANDED_OFF` | set by a launcher that handed off to a newer copy, so that copy doesn't hand off again |
+| File | What it holds |
+| --- | --- |
 | `<userData>/newest.json` | `{ version, root }`: the newest copy of Stage that has run on this profile |
 | `<userData>/running.json` | `{ pid, version, ready }`, believed only while `SingletonLock` names that pid |
 | `<userData>/update.json` | what the last checks saw (`src/update/state.ts`) |
@@ -324,23 +240,6 @@ An updater drives the launcher of a version that may be much newer than itself, 
 
 Stage before 0.4.0 has none of these, so it can't be asked to quit: people are told to press Cmd+Q.
 
-## Keyboard shortcuts (main process, app menu accelerators)
+## Keyboard shortcuts
 
-| Shortcut | Action |
-| --- | --- |
-| Cmd+T | omnibox, mode `new` |
-| Cmd+L | omnibox, mode `edit` |
-| Cmd+W | close tab (closing the last tab leaves a new-tab page; it never quits) |
-| Cmd+Shift+T | reopen closed tab |
-| Cmd+1 … Cmd+8, Cmd+9 | go to tab N, last tab |
-| Ctrl+Tab, Ctrl+Shift+Tab, Cmd+Shift+] [, Cmd+Opt+→ ← | next / previous tab |
-| Cmd+R, Cmd+Shift+R | reload, hard reload |
-| Cmd+[ / Cmd+] | back / forward |
-| Cmd+= / Cmd+- / Cmd+0 | zoom in / out / reset |
-| Cmd+Shift+B | pin / unpin the tab bar |
-| Cmd+Shift+P | show / hide the teleprompter |
-| → / ← | next / previous note while the teleprompter presents, unless the page's focus is in a text field or similar |
-| Cmd+Opt+↓ / Cmd+Opt+↑ | next / previous note (on a web page: the → / ← key) |
-| Cmd+Ctrl+F | full screen |
-| Cmd+Opt+I | developer tools for the active tab |
-| Cmd+Shift+O | open the current page in Google Chrome |
+They are app menu accelerators in `src/main/menu.ts`, so they work whichever of Stage's windows is key, and README.md lists them under "Hands on the keys." Closing the last tab leaves a new-tab page; Stage never quits on it.

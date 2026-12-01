@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { open, type FileHandle } from 'node:fs/promises'
@@ -70,6 +70,9 @@ const fail = (message: string): never => {
   return process.exit(1)
 }
 
+// What a failed command printed, or else the error's message.
+const detailOf = (e: unknown) => (e as { stderr?: Buffer }).stderr?.toString().trim() || (e as Error).message
+
 /** Renames the bundle's identity and icon, then signs it ad-hoc. `app` must be a copy, never the original. */
 function brand(app: string): void {
   const plist = join(app, 'Contents', 'Info.plist')
@@ -133,9 +136,7 @@ function cloneRuntime(electronBinary: string, version: string): string {
     pruneOld(base, dir)
     return binary
   } catch (e) {
-    const err = e as Error & { stderr?: Buffer }
-    const detail = err.stderr?.toString().trim() || err.message
-    process.stderr.write(`stage: could not set up Stage.app, starting Electron directly (${detail})\n`)
+    process.stderr.write(`stage: could not set up Stage.app, starting Electron directly (${detailOf(e)})\n`)
     return electronBinary
   }
 }
@@ -308,8 +309,7 @@ async function managedRuntime(): Promise<string> {
     )
   } catch (e) {
     cleanTmp()
-    const err = e as Error & { stderr?: Buffer }
-    return fail(`could not set up the Chromium runtime: ${err.stderr?.toString().trim() || err.message}`)
+    return fail(`could not set up the Chromium runtime: ${detailOf(e)}`)
   } finally {
     process.removeListener('exit', cleanTmp)
     process.removeListener('SIGINT', onSignal)
@@ -367,15 +367,19 @@ function appProcess(binary: string, appArgs: readonly string[], stdio: 'inherit'
 const HANDED_OFF = 'STAGE_HANDED_OFF'
 
 /**
- * Passes signals on to a `stage` run in a child process. ⌃C in a terminal reaches both already, but a
- * signal sent to this process alone would otherwise leave the child running. A second one is harmless.
+ * Runs `stage` again in a child process with `argv`, and exits as it does. Signals are passed on: ⌃C
+ * in a terminal reaches both already, but a signal sent to this process alone would otherwise leave
+ * the child running. A second one is harmless.
  */
-function relaySignals(child: ChildProcess): void {
+function handOff(argv: string[], env: NodeJS.ProcessEnv, failure: string): void {
+  const child = spawn(process.execPath, argv, { stdio: 'inherit', env })
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
     process.on(signal, () => {
       if (child.exitCode === null && child.signalCode === null) child.kill(signal)
     })
   }
+  child.on('error', (e) => fail(`${failure}: ${e.message}`))
+  child.on('exit', (code, signal) => process.exit(signal ? 1 : (code ?? 0)))
 }
 
 /**
@@ -399,10 +403,7 @@ function openNewer(): boolean {
   const own = (here.kind === 'npx' || here.kind === 'staged') && detectInstall(newer.root, userData).kind === 'staged'
   const hint = here.updateHint
   if (!own) process.stderr.write(`stage: opening Stage ${newer.version}, the newest one installed${hint ? `. Run \`${hint}\` to update this one (${pkg.version})` : ''}.\n`)
-  const child = spawn(process.execPath, [launcherOf(newer.root), ...args], { stdio: 'inherit', env: { ...process.env, [HANDED_OFF]: '1' } })
-  relaySignals(child)
-  child.on('error', (e) => fail(`could not open Stage ${newer.version}: ${e.message}`))
-  child.on('exit', (code, signal) => process.exit(signal ? 1 : (code ?? 0)))
+  handOff([launcherOf(newer.root), ...args], { ...process.env, [HANDED_OFF]: '1' }, `could not open Stage ${newer.version}`)
   return true
 }
 
@@ -417,10 +418,7 @@ function withNetworkEnv(): boolean {
   if (process.env[ADDED_ENV] !== undefined || !process.argv[1]) return false
   const added = networkEnv(process.env)
   if (!Object.keys(added).length) return false
-  const child = spawn(process.execPath, [...process.execArgv, process.argv[1], ...args], { stdio: 'inherit', env: withAdded(process.env, added) })
-  relaySignals(child)
-  child.on('error', (e) => fail(`could not update: ${e.message}`))
-  child.on('exit', (code, signal) => process.exit(signal ? 1 : (code ?? 0)))
+  handOff([...process.execArgv, process.argv[1], ...args], withAdded(process.env, added), 'could not update')
   return true
 }
 

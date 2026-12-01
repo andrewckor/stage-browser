@@ -41,12 +41,8 @@ const save = () => writeSitePermissions(saved())
 
 /** The origin answers are kept under: web and extension origins only. */
 export function siteOf(url: string | undefined): string | null {
-  if (!url) return null
-  try {
-    const u = new URL(url)
-    if (u.protocol === 'http:' || u.protocol === 'https:' || u.protocol === 'chrome-extension:') return u.origin
-  } catch {}
-  return null
+  const u = url ? URL.parse(url) : null
+  return u && (u.protocol === 'http:' || u.protocol === 'https:' || u.protocol === 'chrome-extension:') ? u.origin : null
 }
 
 // Like Chrome, a frame's request is the top page's to answer, so the key is the page the user

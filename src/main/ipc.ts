@@ -14,7 +14,6 @@ type Queries = { [K in keyof UiQueries]: (...args: UiQueries[K]['args']) => UiQu
 // Wires the UI window's IPC to the main process.
 export function setupIpc(ctx: Ctx): void {
   const { tabs, reveal, win, drag } = ctx
-  const fromUI = (e: IpcMainEvent | IpcMainInvokeEvent) => e.sender === ctx.ui.view.webContents
 
   const queries: Queries = {
     getState: () => ctx.getState(),
@@ -69,14 +68,19 @@ export function setupIpc(ctx: Ctx): void {
     copyUpdateCommand: () => ctx.updates.copyCommand(),
   }
 
-  for (const name of Object.keys(queries) as (keyof Queries)[]) {
-    const fn = queries[name] as (...args: unknown[]) => unknown
-    ipcMain.handle(channel(name), (e, ...args: unknown[]) => (fromUI(e) ? fn(...args) : null))
+  serve(channel, (e) => e.sender === ctx.ui.view.webContents, queries, commands)
+}
+
+type Handler = (...args: never[]) => unknown
+
+/** Answers `queries` and runs `commands`, each on its own channel, for messages `trusted` accepts and only those. */
+export function serve<N extends string>(channelOf: (name: N) => string, trusted: (e: IpcMainEvent | IpcMainInvokeEvent) => boolean, queries: Partial<Record<N, Handler>>, commands: Partial<Record<N, Handler>>): void {
+  for (const [name, fn] of Object.entries(queries) as [N, (...args: unknown[]) => unknown][]) {
+    ipcMain.handle(channelOf(name), (e, ...args: unknown[]) => (trusted(e) ? fn(...args) : null))
   }
-  for (const name of Object.keys(commands) as (keyof Commands)[]) {
-    const fn = commands[name] as (...args: unknown[]) => void
-    ipcMain.on(channel(name), (e, ...args: unknown[]) => {
-      if (fromUI(e)) fn(...args)
+  for (const [name, fn] of Object.entries(commands) as [N, (...args: unknown[]) => void][]) {
+    ipcMain.on(channelOf(name), (e, ...args: unknown[]) => {
+      if (trusted(e)) fn(...args)
     })
   }
 }

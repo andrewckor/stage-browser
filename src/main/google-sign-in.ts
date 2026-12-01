@@ -25,12 +25,8 @@ export function firefoxUA(now = Date.now()): string {
 }
 
 export function isGoogleSignIn(url: string): boolean {
-  try {
-    const u = new URL(url)
-    return u.protocol === 'https:' && u.hostname === SIGN_IN_HOST
-  } catch {
-    return false
-  }
+  const u = URL.parse(url)
+  return u?.protocol === 'https:' && u.hostname === SIGN_IN_HOST
 }
 
 /** Presents `session` as Firefox to Google's sign-in host, in its request headers and page scripts. */
