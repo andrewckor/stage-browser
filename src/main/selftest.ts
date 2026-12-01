@@ -1167,11 +1167,13 @@ export async function run(ctx: Ctx): Promise<void> {
     const signedOut = await waitFor(async () => (await cookie()) === '', 3000).catch(() => false)
     const own = wc.session !== ctx.session && wc.session !== pPage.session && !wc.session.isPersistent() && wc.session.extensions.getAllExtensions().length === 0
     const cookies = { signedIn, followed, signedOut, own }
-    const geo = "navigator.permissions.query({ name: 'geolocation' }).then((s) => s.state)"
+    const state = (name: string) => `navigator.permissions.query({ name: '${name}' }).then((s) => s.state)`
+    // Tabs may always write to the clipboard; the page here may not, so the lockdown stays in its own session.
     const permissions = {
-      page: await wc.executeJavaScript(geo),
+      page: await wc.executeJavaScript(state('geolocation')),
       asked: await wc.executeJavaScript('Notification.requestPermission()'),
-      tab: await activeTab().wc.executeJavaScript(geo),
+      write: await wc.executeJavaScript(state('clipboard-write')),
+      tab: await activeTab().wc.executeJavaScript(state('clipboard-write')),
     }
     // Downloads go to a folder of the test's own, in case the guard ever lets one through.
     const dlDir = mkdtempSync(join(tmpdir(), 'stage-prompter-dl-'))
@@ -1195,7 +1197,7 @@ export async function run(ctx: Ctx): Promise<void> {
     save('prompter-web-composite.png', Buffer.from(await composite([page, slides], [{ x: 0, y: 0 }, { x: b.x - c.x, y: b.y - c.y }], c.width), 'base64'))
     const tabApi = await activeTab().wc.executeJavaScript('typeof window.stagePrompter')
     const ok = keys === 'ArrowRight,ArrowRight,ArrowLeft' && apis === 'undefined,undefined,undefined,undefined' && popup && stayed && !/Electron|Stage\//.test(ua) && signedIn === 'signin=yes' && followed && signedOut && own && opacity && tabApi === 'undefined' &&
-      permissions.page === 'denied' && permissions.asked === 'denied' && permissions.tab === 'granted' && download.seen && download.saved === 0
+      permissions.page === 'denied' && permissions.asked === 'denied' && permissions.write === 'denied' && permissions.tab === 'granted' && download.seen && download.saved === 0
     return { pass: ok, detail: JSON.stringify({ keys, apis, popup, stayed, cookies, permissions, download, opacity: pWin.getOpacity(), tabApi }) }
   })
 
