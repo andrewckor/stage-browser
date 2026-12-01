@@ -21,7 +21,7 @@ src/ui/styles.css
 src/ui/app.ts
 src/ui/prompter.html        the teleprompter's own page: notes, the Edit button, the move handle, the resize grip and the bar (+ prompter.css, prompter.ts)
 src/ui/mock.ts              fake window.stage so the UI renders in a plain browser; only ui-preview loads it
-src/ui/newtab.html          the page a new, empty tab shows (self-contained, no window.stage)
+src/ui/newtab.html          the page a new, empty tab shows (self-contained, no window.stage; its stage:open-location link opens the address bar, and works only on this page)
 src/bin/stage.ts            terminal launcher, the npm `bin` (see "Terminal launch")
 scripts/ui-preview.mts      adds mock.js to a copy of index.html and screenshots it with headless Chrome
 scripts/install-cli.sh      symlinks dist/bin/stage.js into ~/.local/bin

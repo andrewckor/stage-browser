@@ -506,6 +506,8 @@ browser-action-list::part(badge) { font: 600 9px/12px var(--font); }
   padding: 0 6px 6px;
   scrollbar-width: thin;
 }
+/* With no suggestions the field is the whole panel, so the list must not add its bottom padding. */
+#omni-list:empty { display: none; }
 #omni-list:not(:empty) { border-top: .5px solid var(--border); padding-top: 6px; }
 
 .row {

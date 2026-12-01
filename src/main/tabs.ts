@@ -8,6 +8,8 @@ import { isWebUrl } from './url'
 import { bgColor } from './window'
 
 export const NEWTAB_FILE = join(__dirname, '..', 'ui', 'newtab.html')
+// The new-tab page links here to open the address bar, as ⌘L does. Only that page may use it.
+const OPEN_LOCATION_URL = 'stage:open-location'
 const CLOSED_CAP = 25
 // From src/preload/page-typing.ts: focus moved into (true) or out of (false) a control that uses ← and →.
 const TYPING_CHANNEL = 'stage:page-typing'
@@ -192,12 +194,21 @@ export class Tabs {
     })
     wc.on('destroyed', () => this.removeDead(tab))
     wc.on('context-menu', (_e, params) => showPageMenu(this.ctx, tab, params))
-    wc.on('will-navigate', guardExternal)
+    wc.on('will-navigate', (e, url) => {
+      if (url === OPEN_LOCATION_URL && tab.newTab) {
+        e.preventDefault()
+        this.ctx.reveal.openOverlay('edit', '')
+        return
+      }
+      guardExternal(e, url)
+    })
     wc.on('will-redirect', guardExternal)
     wc.setWindowOpenHandler((d) => this.openHandler(d))
   }
 
   openHandler({ url, disposition }: HandlerDetails): WindowOpenHandlerResponse {
+    // A ⌘-click or middle-click on the new-tab page; macOS has no app for it.
+    if (url === OPEN_LOCATION_URL) return { action: 'deny' }
     if (isExternal(url)) {
       openExternal(url)
       return { action: 'deny' }
