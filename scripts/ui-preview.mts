@@ -3,7 +3,7 @@
 // Usage: node scripts/ui-preview.mts [--only=scene[,scene]]  (scene:left / scene:right previews the sidebar layout) [--size=1280x800] [--no-selfcheck]
 // Output: selftest-out/ui-preview/<scene>-<theme>-<backdrop>-<WxH>.png
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -19,7 +19,10 @@ interface Job {
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const ROOT = join(import.meta.dirname, '..')
 const OUT = join(ROOT, 'selftest-out', 'ui-preview')
-const PAGE = pathToFileURL(join(ROOT, 'dist', 'ui', 'index.html')).href
+// The UI page with the mock loaded first. Written next to it so its relative paths hold.
+const UI = join(ROOT, 'dist', 'ui')
+const PREVIEW = join(UI, 'preview.html')
+const PAGE = pathToFileURL(PREVIEW).href
 
 const arg = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1]
 const SCENES = (arg('only') ?? 'bar,omnibox,omnibox-edit,many,loading,pinned,single,newtab,bar:left,bar:right,many:left,pinned:right,omnibox:left,update-available,update-available:left,update,update:left,update:right,update-manual,update-manual:left,update-working,update-ready,update-ready-warned,update-restarting,update-checking,update-current,update-error,update-error:right,update-error-check').split(',')
@@ -60,6 +63,10 @@ const unescape = (s: string) => s.replace(/&gt;/g, '>').replace(/&lt;/g, '<').re
 async function main(): Promise<void> {
   if (!existsSync(CHROME)) throw new Error(`Chrome not found at ${CHROME} (set CHROME=...)`)
   mkdirSync(OUT, { recursive: true })
+  const html = readFileSync(join(UI, 'index.html'), 'utf8')
+  const app = '<script src="app.js"></script>'
+  if (!html.includes(app)) throw new Error(`no ${app} in dist/ui/index.html`)
+  writeFileSync(PREVIEW, html.replace(app, `<script src="mock.js"></script>\n  ${app}`))
   const jobs: Job[] = SCENES.flatMap((name) => {
     const [scene = '', layout = 'top'] = name.split(':')
     return THEMES.flatMap((theme) => BACKDROPS.flatMap((backdrop) => SIZES.map((size) => ({ scene, layout, theme, backdrop, size }))))
@@ -86,7 +93,9 @@ async function main(): Promise<void> {
   if (failed) process.exitCode = 1
 }
 
-main().catch((e: unknown) => {
-  console.error(e)
-  process.exit(1)
-})
+main()
+  .catch((e: unknown) => {
+    console.error(e)
+    process.exitCode = 1
+  })
+  .finally(() => rmSync(PREVIEW, { force: true }))

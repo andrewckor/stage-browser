@@ -1,5 +1,6 @@
-import { BaseWindow, WebContentsView, session, type Rectangle } from 'electron'
+import { session, type BaseWindow, type Rectangle, type WebContentsView } from 'electron'
 import { join } from 'node:path'
+import { childView, childWindow, followParent } from './window'
 
 // The tab bar, omnibox and traffic lights live in this borderless child window over the page
 // window. Content protection is per window, so keeping them out of the page window is what lets
@@ -15,59 +16,11 @@ export class UiWindow {
 
   constructor(parent: BaseWindow) {
     this.parent = parent
-    // A child window rather than a panel: it moves with the parent natively (no lag during a drag)
-    // and stays on the parent's Space, where a panel would float over every app and Space.
-    this.win = new BaseWindow({
-      parent,
-      show: false,
-      frame: false,
-      transparent: true,
-      backgroundColor: '#00000000',
-      hasShadow: false,
-      roundedCorners: false,
-      resizable: false,
-      movable: false,
-      minimizable: false,
-      maximizable: false,
-      fullscreenable: false,
-      skipTaskbar: true,
-      // Clicks on the bar shouldn't pull keyboard focus off the page. focus() allows it while the
-      // omnibox is open.
-      focusable: false,
-    })
-    this.win.excludedFromShownWindowsMenu = true
-    // This is what hides the UI from a share. A capture of the page window includes its child
-    // windows, and so does a full-display capture, but both skip a window whose sharingType is
-    // none. Checked with ScreenCaptureKit and screencapture on macOS 26.
-    this.win.setContentProtection(true)
+    this.win = childWindow(parent)
     this.win.setIgnoreMouseEvents(true, { forward: true })
-
-    this.view = new WebContentsView({
-      webPreferences: {
-        // Non-persistent: it only serves the local UI. Extension icons load over crx://.
-        session: session.fromPartition('stage-ui'),
-        preload: join(__dirname, '..', 'preload', 'ui-preload.js'),
-        contextIsolation: true,
-        sandbox: false,
-        nodeIntegration: false,
-      },
-    })
-    this.view.setBackgroundColor('#00000000')
-    this.win.contentView.addChildView(this.view)
-    // As in the teleprompter: toggling content protection can leave it reported as covered.
-    this.view.webContents.setBackgroundThrottling(false)
-
-    const sync = () => this.sync()
-    parent
-      .on('move', sync)
-      .on('resize', sync)
-      .on('show', sync)
-      .on('hide', sync)
-      .on('minimize', sync)
-      .on('restore', sync)
-      .on('enter-full-screen', sync)
-      .on('leave-full-screen', sync)
-      .once('closed', () => this.destroy())
+    // Non-persistent: it only serves the local UI. Extension icons load over crx://.
+    this.view = childView(this.win, { session: session.fromPartition('stage-ui'), preload: join(__dirname, '..', 'preload', 'ui-preload.js'), sandbox: false })
+    followParent(parent, () => this.sync(), () => this.destroy())
   }
 
   // Where this window's origin sits in the page window's content area.
@@ -117,13 +70,13 @@ export class UiWindow {
     if (had) this.parent.focus()
   }
 
-  // Shown only with its parent, at the parent's content origin. Child windows follow the parent on
-  // their own when it moves; this keeps size and visibility in step.
   /** View › Show Stage UI in Screenshots: lifts the content protection that keeps it out of shares. */
   setVisibleToShares(visible: boolean): void {
     if (!this.win.isDestroyed()) this.win.setContentProtection(!visible)
   }
 
+  // Shown only with its parent, at the parent's content origin. Child windows follow the parent on
+  // their own when it moves; this keeps size and visibility in step.
   private sync(): void {
     if (!this.live) return
     const { parent, win, rect } = this

@@ -5,7 +5,9 @@ import { app, powerMonitor, type Extension, type Session } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { readCapped } from '../update/common'
 import { EXTENSION_ID, idFromPublicKey, unzip, verifyCrx } from './crx'
+import { schedule } from './schedule'
 
 export const WEB_STORE_URL = 'https://chromewebstore.google.com/'
 
@@ -46,13 +48,8 @@ export const extensionsDir = (): string => join(app.getPath('userData'), 'Extens
 
 /** The extension ID in a Web Store listing URL, or null. */
 export function webStoreId(url: string | undefined): string | null {
-  if (!url) return null
-  let u: URL
-  try {
-    u = new URL(url)
-  } catch {
-    return null
-  }
+  const u = url ? URL.parse(url) : null
+  if (!u) return null
   const store = u.protocol === 'https:' && (u.hostname === 'chromewebstore.google.com' || (u.hostname === 'chrome.google.com' && u.pathname.startsWith('/webstore/')))
   if (!store) return null
   const parts = u.pathname.split('/')
@@ -109,16 +106,9 @@ function crxUrl(id: string): string {
 async function download(url: string): Promise<Buffer> {
   if (!url.startsWith('https://')) throw new Error('refusing a download that is not HTTPS')
   const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) })
-  if (!res.ok || !res.body) throw new Error(`download failed (${res.status})`)
+  if (!res.ok) throw new Error(`download failed (${res.status})`)
   if (!res.url.startsWith('https://')) throw new Error('download was redirected off HTTPS')
-  const chunks: Buffer[] = []
-  let size = 0
-  for await (const chunk of res.body) {
-    size += chunk.length
-    if (size > MAX_DOWNLOAD) throw new Error('download is too large')
-    chunks.push(Buffer.from(chunk))
-  }
-  return Buffer.concat(chunks)
+  return readCapped(res, MAX_DOWNLOAD, 'The Chrome Web Store')
 }
 
 async function startWorker(session: Session, ext: Extension): Promise<void> {
@@ -286,12 +276,5 @@ export function startUpdates(session: Session, confirm: Confirm): () => void {
     last = Date.now()
     void updateAll(session, confirm).catch((e: Error) => console.error('[stage] update check failed:', e.message))
   }
-  const first = setTimeout(check, FIRST_UPDATE_AFTER_MS)
-  const every = setInterval(check, UPDATE_EVERY_MS)
-  app.on('did-become-active', check)
-  return () => {
-    clearTimeout(first)
-    clearInterval(every)
-    app.off('did-become-active', check)
-  }
+  return schedule(check, FIRST_UPDATE_AFTER_MS, UPDATE_EVERY_MS)
 }

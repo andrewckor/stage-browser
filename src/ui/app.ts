@@ -165,13 +165,7 @@
   const closest = (target: EventTarget | null, selector: string): HTMLElement | null =>
     target instanceof Element ? target.closest<HTMLElement>(selector) : null
 
-  const hostOf = (url: string): string => {
-    try {
-      return new URL(url).hostname.replace(/^www\./, '')
-    } catch {
-      return ''
-    }
-  }
+  const hostOf = (url: string): string => URL.parse(url)?.hostname.replace(/^www\./, '') ?? ''
 
   const hashHue = (text: string): number => {
     let h = 0
@@ -907,15 +901,6 @@
     })
   }
 
-  const start = (): void => {
-    if (window.stage) boot(window.stage)
-  }
-
-  if (window.stage) start()
-  else {
-    const mock = document.createElement('script')
-    mock.src = 'mock.js'
-    mock.addEventListener('load', start, { once: true })
-    document.head.appendChild(mock)
-  }
+  // The preload sets window.stage, or the mock in scripts/ui-preview.mts.
+  if (window.stage) boot(window.stage)
 }

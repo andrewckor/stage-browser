@@ -29,6 +29,7 @@
     "dist/",
     "!dist/main/selftest.js",
     "!dist/ui/mock.js",
+    "!dist/ui/preview.html",
     "build/icon.png",
     "build/icon.icns",
     "README.md"

@@ -46,6 +46,27 @@ export function writeObject(file: string, data: object): void {
   renameSync(tmp, file)
 }
 
+/** A response's body, given up on once it passes `max` bytes. `from` names the sender in the errors. */
+export async function readCapped(res: Response, max: number, from = 'npm', progress?: (received: number, total: number) => void): Promise<Buffer> {
+  const total = Number(res.headers.get('content-length')) || 0
+  if (!res.body) throw new UpdateError(`${from} sent an empty response.`)
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let received = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    received += value.byteLength
+    if (received > max) {
+      await reader.cancel().catch(() => {})
+      throw new UpdateError(`${from} sent more data than expected. Nothing changed.`)
+    }
+    chunks.push(value)
+    progress?.(received, total)
+  }
+  return Buffer.concat(chunks)
+}
+
 export function versionOf(root: string): string {
   const { version } = readObject(join(root, 'package.json'))
   return typeof version === 'string' ? version : ''

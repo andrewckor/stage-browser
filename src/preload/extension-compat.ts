@@ -101,12 +101,8 @@
     }
 
     const matchesFilter = (rawUrl: string, filter: UrlFilter): boolean => {
-      let u: URL
-      try {
-        u = new URL(rawUrl)
-      } catch {
-        return false
-      }
+      const u = URL.parse(rawUrl)
+      if (!u) return false
       u.hash = ''
       const url = u.href // the URL parser already drops default ports
       const host = u.hostname
