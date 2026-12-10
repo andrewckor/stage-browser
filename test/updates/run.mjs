@@ -366,7 +366,7 @@ S.handoff = async (b = new Box('two installs: an older launcher opens the newer 
   b.global('0.4.0')
   const newer = b.globalAt(`${b.dir}/other prefix`, '0.5.0')
   await b.open([P(1)], { root: newer })
-  const saved = b.json('newest.json')
+  const saved = await until(() => b.json('newest.json'), 10000)
   check('the newer copy records itself', saved?.version === '0.5.0' && saved.root === fs.realpathSync(newer), saved)
   await b.quitRunning({ root: newer })
   let r = await b.run([P(2), '--pin'])
