@@ -140,6 +140,9 @@ Yes. Google blocks sign-in from browsers built on Electron, so on `accounts.goog
 **Will a site get my camera or microphone without asking?**
 No. The first time a site wants your camera, microphone, location, notifications or clipboard, Stage asks, and it remembers your answer for that site. Answer before you share, because the question appears over the page. **View → Reset Permissions for This Site…** forgets the answers so Stage asks again. Until you allow it, a site that checks first sees the permission as blocked, not as "ask": if it then never asks, start its camera or microphone from its own button.
 
+**Can a site reach apps on my Mac or devices on my network?**
+Yes. Stage doesn't ask before a site connects to this Mac or your local network, which is how a sign-in page reaches an authenticator app such as Okta Verify. Chrome asks first; Stage can't yet.
+
 **What does the update check send?**
 Once a day, while you're using your Mac, Stage asks registry.npmjs.org for the newest version number, and asks again an hour after it first sees one. The request carries no cookies, identifiers or installed version, though npm sees your IP address as with any download. Updating also fetches the release from npm and the signing keys from Sigstore. Turn the check off with **Stage → Check for Updates Automatically**, or start Stage with `STAGE_NO_UPDATE_CHECK=1`.
 

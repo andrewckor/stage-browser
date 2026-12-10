@@ -1664,6 +1664,12 @@ export async function run(ctx: Ctx): Promise<void> {
         return { pass: r.fullscreen && !r.capture && !r.extension && !r.file, detail: JSON.stringify(r) }
       })
 
+      await check('site permissions: local network access reads as granted, as Electron never blocks or asks for it', async () => {
+        const names = ['local-network-access', 'local-network', 'loopback-network']
+        const states = await js<string[]>(page, `Promise.all(${JSON.stringify(names)}.map((name) => navigator.permissions.query({ name }).then((p) => p.state)))`)
+        return { pass: states.length === names.length && states.every((state) => state === 'granted'), detail: states.join(' ') }
+      })
+
       await check('site permissions: answers are saved to site-permissions.json', async () => {
         const file = JSON.parse(readFileSync(join(app.getPath('userData'), 'site-permissions.json'), 'utf8')) as Record<string, Record<string, string>>
         const mine = file[site] ?? {}

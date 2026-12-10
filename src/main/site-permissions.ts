@@ -14,6 +14,8 @@ import { readSitePermissions, writeSitePermissions, type SiteAnswer } from './st
 // them from a page's own links (see tabs.ts); a frame's links do the same.
 const ALWAYS = new Set(['fullscreen', 'clipboard-sanitized-write', 'pointerLock', 'keyboardLock', 'mediaKeySystem', 'storage-access', 'top-level-storage-access', 'openExternal'])
 
+const NOT_ENFORCED_BY_ELECTRON = new Set(['local-network-access', 'local-network', 'loopback-network'])
+
 // Asked once per site, then remembered. The phrase finishes "Allow example.com to …".
 const ASK: Readonly<Record<string, string>> = {
   camera: 'use your camera',
@@ -79,7 +81,7 @@ function decided(session: Session, site: string, permission: string): SiteAnswer
 
 /** Whether `site` may use `permission` now, without asking. */
 export function isAllowed(session: Session, site: string | null, permission: string): boolean {
-  if (ALWAYS.has(permission)) return true
+  if (ALWAYS.has(permission) || NOT_ENFORCED_BY_ELECTRON.has(permission)) return true
   if (!site || !Object.hasOwn(ASK, permission)) return false
   return decided(session, site, permission) === 'allow'
 }
