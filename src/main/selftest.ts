@@ -586,6 +586,21 @@ export async function run(ctx: Ctx): Promise<void> {
     return { pass: ok1 && ok2 && ok3 && t2.url === url2, detail: `visibleOnlyActive=${ok1} closed=${ok2} reopened=${ok3} url=${t2.url}` }
   })
 
+  await check('a tab the page opened stays open when the tab that opened it closes', async () => {
+    const opener = tabs.create({ url: `${pages.origin}/wiki/Google_Chrome`, activate: true })
+    await waitFor(() => loaded(opener))
+    const known = new Set(tabs.list)
+    await opener.wc.executeJavaScript(`window.open(${JSON.stringify(`${pages.origin}/wiki/Web_browser`)}), 1`, true)
+    const child = await waitFor(() => tabs.list.find((t) => !known.has(t)))
+    await waitFor(() => loaded(child))
+    tabs.close(opener.id)
+    await sleep(500)
+    const kept = tabs.list.includes(child) && !child.wc.isDestroyed()
+    if (kept) tabs.close(child.id)
+    tabs.activate(t1.id)
+    return { pass: kept, detail: `childKept=${kept}` }
+  })
+
   await check('closing the last tab leaves a new-tab page', async () => {
     const t = tabs.create({ url: 'about:blank' })
     only([t])

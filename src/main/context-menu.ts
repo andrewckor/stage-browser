@@ -53,7 +53,7 @@ export function showTabMenu(ctx: Ctx, id: TabId): void {
   if (!tab) return
   const i = tabs.list.indexOf(tab)
   Menu.buildFromTemplate([
-    { label: 'Reload', click: () => tab.wc.reload() },
+    { label: 'Reload', click: () => tabs.reload(tab) },
     { label: 'Duplicate', click: () => tabs.duplicate(id) },
     { label: tab.muted ? 'Unmute Tab' : 'Mute Tab', click: () => tabs.toggleMute(id) },
     { type: 'separator' },

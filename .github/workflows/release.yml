@@ -74,10 +74,9 @@ jobs:
         if: steps.check.outputs.release == 'true'
         run: npm audit --audit-level=moderate && npm run typecheck && npm run lint
 
-      # npm pack runs `prepare`, which builds dist/.
       - name: Build the tarball
         if: steps.check.outputs.release == 'true'
-        run: mkdir -p release && npm pack --pack-destination release
+        run: npm run build && node scripts/prune-bundled.mjs && mkdir -p release && npm pack --ignore-scripts --pack-destination release
 
       # Installed copies only take updates signed by a workflow they know.
       - name: Check the signer

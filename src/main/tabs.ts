@@ -26,6 +26,7 @@ export interface Tab {
   audible: boolean
   muted: boolean
   newTab: boolean
+  deferredUrl: string | null
   // The frame whose focus is in a control that uses ← and →, if any.
   typingFrame: string | null
 }
@@ -34,6 +35,7 @@ export interface CreateTabOptions {
   url?: string | undefined
   activate?: boolean
   index?: number
+  deferLoad?: boolean
   // From Electron's window-open path: the view adopts it (keeping window.opener) and Electron
   // drives its first navigation.
   webContents?: WebContents | undefined
@@ -94,20 +96,24 @@ export class Tabs {
       : new WebContentsView({ webPreferences: { session: ctx.session, sandbox: true, contextIsolation: true, nodeIntegration: false } })
     view.setBackgroundColor(bgColor())
     const wc = view.webContents
-    const tab: Tab = { id: wc.id, view, wc, title: '', url: '', favicon: null, loading: false, audible: false, muted: false, newTab: false, typingFrame: null }
+    const tab: Tab = { id: wc.id, view, wc, title: '', url: '', favicon: null, loading: false, audible: false, muted: false, newTab: false, deferredUrl: null, typingFrame: null }
     this.list.splice(opts.index ?? this.list.length, 0, tab)
     ctx.win.contentView.addChildView(view)
     view.setBounds(ctx.tabBounds())
     view.setVisible(false)
     this.wire(tab)
     ctx.ext.addTab(wc, ctx.win)
-    if (!opts.webContents) {
-      if (opts.url) this.load(tab, opts.url)
-      else this.loadNewTab(tab)
-    }
+    if (!opts.webContents) this.startLoading(tab, opts)
     if (opts.activate !== false) this.activate(tab.id)
     else ctx.push()
     return tab
+  }
+
+  private startLoading(tab: Tab, { url, deferLoad }: CreateTabOptions): void {
+    if (!url) return this.loadNewTab(tab)
+    if (!deferLoad) return this.load(tab, url)
+    tab.url = url
+    tab.deferredUrl = url
   }
 
   private loadNewTab(tab: Tab): void {
@@ -117,6 +123,7 @@ export class Tabs {
 
   private load(tab: Tab, url: string): void {
     tab.newTab = false
+    tab.deferredUrl = null
     tab.wc.loadURL(url).catch(() => {}) // failures arrive through did-fail-load
   }
 
@@ -221,6 +228,7 @@ export class Tabs {
     }
     return {
       action: 'allow',
+      outlivesOpener: true,
       createWindow: ({ webContents }: ChildWindowOptions) =>
         this.create({
           webContents,
@@ -236,9 +244,23 @@ export class Tabs {
     return i < 0 ? this.list.length : i + 1
   }
 
+  loadDeferred(tab: Tab): void {
+    if (tab.deferredUrl) this.load(tab, tab.deferredUrl)
+  }
+
+  loadAllDeferred(): void {
+    for (const t of this.list) this.loadDeferred(t)
+  }
+
+  reload(tab: Tab): void {
+    if (tab.deferredUrl) this.loadDeferred(tab)
+    else tab.wc.reload()
+  }
+
   activate(id: TabId): void {
     const tab = this.get(id)
     if (!tab) return
+    this.loadDeferred(tab)
     this.activeId = id
     for (const t of this.list) t.view.setVisible(t === tab)
     tab.view.setBounds(this.ctx.tabBounds())

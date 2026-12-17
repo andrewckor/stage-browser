@@ -14,7 +14,7 @@ import { buildMenu } from './menu'
 import { Prompter } from './prompter'
 import { Reveal } from './reveal'
 import { flushHistory, readPrefs, readSession, writePrefs, writeSession, type SavedSession } from './store'
-import { Tabs } from './tabs'
+import { Tabs, type Tab } from './tabs'
 import { UiWindow } from './ui-window'
 import { restartWarnings, trackDownload } from './restart-warnings'
 import { Updates } from './updates'
@@ -33,6 +33,7 @@ const SELFTEST = !!process.env.STAGE_SELFTEST
 const PUSH_MS = 16
 const SAVE_MS = 500
 const EXTENSIONS_TIMEOUT_MS = 5000
+const BACKGROUND_TABS_MAX_WAIT_MS = 3000
 const ERROR_LOG_MAX_BYTES = 1_000_000
 
 app.setName('Stage')
@@ -41,6 +42,7 @@ app.setPath('userData', process.env.STAGE_USER_DATA ? resolve(process.env.STAGE_
 const USER_DATA = app.getPath('userData')
 // Resolved now: boot leaves the package folder, which an update may move.
 const LOG_FILE = process.env.STAGE_LOG && resolve(process.env.STAGE_LOG)
+const BRANDED_BUNDLE = basename(resolve(process.execPath, '..', '..', '..')) === 'Stage.app'
 
 // Sites like Google and Okta reject "Electron" user agents as embedded browsers.
 const cleanUA = (ua: string) => ua.replace(/\s(?:Electron|stage-browser|Stage)\/\S+/gi, '')
@@ -262,10 +264,20 @@ class Stage implements Ctx {
     if (args.urls.some((u) => resolveInput(u))) return this.applyArgs(args, true)
     const urls = saved.tabs ?? []
     if (!urls.length) return void this.tabs.create()
-    for (const url of urls) this.tabs.create({ url: url || undefined, activate: false })
+    for (const url of urls) this.tabs.create({ url: url || undefined, activate: false, deferLoad: true })
     const { list } = this.tabs
     const target = list[Math.min(saved.active ?? 0, list.length - 1)]
     if (target) this.tabs.activate(target.id)
+    this.loadBackgroundTabsAfter(target)
+  }
+
+  private loadBackgroundTabsAfter(first: Tab | undefined): void {
+    const loadAll = () => {
+      clearTimeout(timer)
+      if (this.live) this.tabs.loadAllDeferred()
+    }
+    const timer = setTimeout(loadAll, BACKGROUND_TABS_MAX_WAIT_MS)
+    first?.wc.once('did-stop-loading', loadAll)
   }
 
   // Writes what must survive, then stops every timer so nothing touches the window afterwards.
@@ -337,17 +349,11 @@ async function boot(): Promise<void> {
   const saved = launch.fresh ? {} : readSession()
 
   const icon = join(APP_ROOT, 'build', 'icon.png')
-  if (app.dock && existsSync(icon)) app.dock.setIcon(nativeImage.createFromPath(icon))
+  if (app.dock && !BRANDED_BUNDLE && existsSync(icon)) app.dock.setIcon(nativeImage.createFromPath(icon))
 
   const s = new Stage(session, saved, launch)
   stage = s
   setupSitePermissions(s)
-
-  // Load installed extensions before the first page so content scripts attach to it.
-  const timeout = new Promise<void>((r) => setTimeout(r, EXTENSIONS_TIMEOUT_MS))
-  await Promise.race([setupExtensionStore(s).catch((e: Error) => console.error('[stage] extension setup failed', e.message)), timeout])
-  if (s.quitting) return
-  s.rebuildMenu()
 
   s.win.show()
   s.reveal.syncPolling()
@@ -355,6 +361,12 @@ async function boot(): Promise<void> {
     s.reveal.show()
     s.rebuildMenu()
   }
+
+  // Load installed extensions before the first page so content scripts attach to it.
+  const timeout = new Promise<void>((r) => setTimeout(r, EXTENSIONS_TIMEOUT_MS))
+  await Promise.race([setupExtensionStore(s).catch((e: Error) => console.error('[stage] extension setup failed', e.message)), timeout])
+  if (s.quitting) return
+  s.rebuildMenu()
 
   // Loaded only here: the selftest is left out of the published package.
   if (SELFTEST) return void (require('./selftest') as typeof import('./selftest')).run(s)
